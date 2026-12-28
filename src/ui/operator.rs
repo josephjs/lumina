@@ -1,0 +1,539 @@
+use crate::app::{LibraryFilter, LuminaApp, Message, SlideContent, TopMode};
+use crate::db::SearchHit;
+use crate::media::CaptureSource;
+use crate::ui::projector;
+
+use cosmic::iced::border::Radius;
+use cosmic::iced::{Alignment, Background, Border, Color, Length};
+use cosmic::widget::{
+    self, Space, button, column, container, mouse_area, qr_code, row, slider, text, text_input,
+    toggler,
+};
+use cosmic::{Element, Theme};
+
+impl LuminaApp {
+    pub(crate) fn view_operator(&self) -> Element<'_, Message> {
+        let top_bar = self.view_top_bar();
+
+        let body: Element<'_, Message> = match self.top_mode {
+            TopMode::Show => self.view_show_workspace(),
+            TopMode::Settings => self.view_settings_workspace(),
+        };
+
+        container(column::with_capacity(2).spacing(8).push(top_bar).push(body))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(8)
+            .into()
+    }
+
+    // ========================================================================
+    // 1. FreeShow-Style Top Mode & Live Output Bar
+    // ========================================================================
+    fn view_top_bar(&self) -> Element<'_, Message> {
+        let projector_active = self.projector_window_id.is_some();
+
+        let show_tab = if self.top_mode == TopMode::Show {
+            button::suggested("Show").on_press(Message::SetTopMode(TopMode::Show))
+        } else {
+            button::standard("Show").on_press(Message::SetTopMode(TopMode::Show))
+        };
+
+        let settings_tab = if self.top_mode == TopMode::Settings {
+            button::suggested("Settings").on_press(Message::SetTopMode(TopMode::Settings))
+        } else {
+            button::standard("Settings").on_press(Message::SetTopMode(TopMode::Settings))
+        };
+
+        let import_btn =
+            button::standard("Import XML / MD").on_press(Message::ImportContentClicked);
+
+        let clear_btn = if self.is_text_cleared {
+            button::destructive("Clear Text [C]").on_press(Message::ToggleClearText)
+        } else {
+            button::standard("Clear Text [C]").on_press(Message::ToggleClearText)
+        };
+
+        let blackout_btn = if self.is_blackout {
+            button::destructive("Blackout [B]").on_press(Message::ToggleBlackout)
+        } else {
+            button::standard("Blackout [B]").on_press(Message::ToggleBlackout)
+        };
+
+        let projector_btn = if projector_active {
+            button::destructive("Output: LIVE").on_press(Message::ToggleProjectorWindow)
+        } else {
+            button::suggested("Output: OFF").on_press(Message::ToggleProjectorWindow)
+        };
+
+        let mut bar = row::with_capacity(8)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(show_tab)
+            .push(settings_tab)
+            .push(import_btn);
+
+        if let Some(ref banner) = self.status_banner {
+            bar = bar.push(text::caption(banner));
+        }
+
+        bar = bar
+            .push(Space::new().width(Length::Fill))
+            .push(clear_btn)
+            .push(blackout_btn)
+            .push(projector_btn);
+
+        container(bar)
+            .width(Length::Fill)
+            .padding([6, 10])
+            .class(cosmic::theme::Container::Card)
+            .into()
+    }
+
+    // ========================================================================
+    // 2. Main "Show" Workspace (3-Column Stage + Bottom Songs & Sermons Drawer)
+    // ========================================================================
+    fn view_show_workspace(&self) -> Element<'_, Message> {
+        let upper_stage = row::with_capacity(3)
+            .spacing(8)
+            .height(Length::FillPortion(7))
+            .push(self.view_project_sidebar())
+            .push(self.view_slide_grid())
+            .push(self.view_output_sidebar());
+
+        let bottom_drawer = self.view_bottom_drawer();
+
+        column::with_capacity(2)
+            .spacing(8)
+            .height(Length::Fill)
+            .push(upper_stage)
+            .push(bottom_drawer)
+            .into()
+    }
+
+    // ------------------------------------------------------------------------
+    // Left Sidebar: Project / Service Order Playlist
+    // ------------------------------------------------------------------------
+    fn view_project_sidebar(&self) -> Element<'_, Message> {
+        let mut service_list = column::with_capacity(self.slides.len()).spacing(4);
+
+        for (idx, slide) in self.slides.iter().enumerate() {
+            let is_active = idx == self.current_index;
+            let label = format!("{}. {}", idx + 1, slide.title);
+
+            let select_btn = if is_active {
+                button::suggested(label)
+                    .width(Length::Fill)
+                    .on_press(Message::SelectSlide(idx))
+            } else {
+                button::standard(label)
+                    .width(Length::Fill)
+                    .on_press(Message::SelectSlide(idx))
+            };
+
+            let item_row = row::with_capacity(4)
+                .spacing(2)
+                .align_y(Alignment::Center)
+                .push(select_btn)
+                .push(button::text("↑").on_press(Message::MoveSlideUp(idx)))
+                .push(button::text("↓").on_press(Message::MoveSlideDown(idx)))
+                .push(button::text("×").on_press(Message::RemoveSlide(idx)));
+
+            service_list = service_list.push(item_row);
+        }
+
+        container(
+            column::with_capacity(3)
+                .spacing(8)
+                .push(
+                    row::with_capacity(2)
+                        .align_y(Alignment::Center)
+                        .push(text::heading("Project / Service"))
+                        .push(Space::new().width(Length::Fill)),
+                )
+                .push(text::caption(format!(
+                    "{} items in deck",
+                    self.slides.len()
+                )))
+                .push(widget::scrollable(service_list).height(Length::Fill)),
+        )
+        .width(Length::FillPortion(2))
+        .height(Length::Fill)
+        .padding(10)
+        .class(cosmic::theme::Container::Card)
+        .into()
+    }
+
+    // ------------------------------------------------------------------------
+    // Center Stage: 4-Column FreeShow Visual Slide Thumbnail Grid
+    // ------------------------------------------------------------------------
+    fn view_slide_grid(&self) -> Element<'_, Message> {
+        const COLS: usize = 4;
+        let row_count = self.slides.len().div_ceil(COLS);
+        let mut grid_rows = column::with_capacity(row_count).spacing(10);
+
+        for chunk_idx in 0..row_count {
+            let start = chunk_idx * COLS;
+            let end = (start + COLS).min(self.slides.len());
+            let mut row_items = row::with_capacity(COLS).spacing(10);
+
+            for idx in start..end {
+                let slide = &self.slides[idx];
+                row_items = row_items.push(self.view_slide_thumbnail_card(idx, slide));
+            }
+
+            // Fill remaining slots in incomplete rows so cards keep uniform 4-column width
+            for _ in end..(start + COLS) {
+                row_items = row_items.push(Space::new().width(Length::FillPortion(1)));
+            }
+
+            grid_rows = grid_rows.push(row_items);
+        }
+
+        container(
+            column::with_capacity(2)
+                .spacing(8)
+                .push(
+                    row::with_capacity(3)
+                        .align_y(Alignment::Center)
+                        .push(text::heading("Slides Grid"))
+                        .push(Space::new().width(Length::Fill))
+                        .push(text::caption(
+                            "Click any card to project • Space / Arrows to advance",
+                        )),
+                )
+                .push(widget::scrollable(grid_rows).height(Length::Fill)),
+        )
+        .width(Length::FillPortion(5))
+        .height(Length::Fill)
+        .padding(10)
+        .class(cosmic::theme::Container::Card)
+        .into()
+    }
+
+    fn view_slide_thumbnail_card<'a>(
+        &'a self,
+        idx: usize,
+        slide: &'a SlideContent,
+    ) -> Element<'a, Message> {
+        let is_selected = idx == self.current_index;
+        let header_color = slide_badge_color(&slide.title);
+
+        let header_bar = container(
+            row::with_capacity(3)
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(text::caption(format!("{}", idx + 1)))
+                .push(text::caption(&slide.title))
+                .push(Space::new().width(Length::Fill)),
+        )
+        .width(Length::Fill)
+        .padding([4, 8])
+        .class(cosmic::theme::Container::Custom(Box::new(
+            move |_theme: &Theme| container::Style {
+                background: Some(Background::Color(header_color)),
+                text_color: Some(Color::WHITE),
+                border: Border {
+                    radius: Radius {
+                        top_left: 6.0,
+                        top_right: 6.0,
+                        bottom_right: 0.0,
+                        bottom_left: 0.0,
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )));
+        let body_preview = container(
+            text::caption(&slide.body)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(86.0))
+        .padding(8);
+        let card = container(column::with_capacity(2).push(header_bar).push(body_preview))
+            .width(Length::FillPortion(1))
+            .class(cosmic::theme::Container::Custom(Box::new(
+                move |_theme: &Theme| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(0.08, 0.09, 0.11, 0.95))),
+                    text_color: Some(Color::from_rgb(0.92, 0.93, 0.95)),
+                    border: Border {
+                        color: if is_selected {
+                            Color::from_rgb(0.95, 0.32, 0.52) // FreeShow pink-red active outline
+                        } else {
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.14)
+                        },
+                        width: if is_selected { 2.5 } else { 1.0 },
+                        radius: Radius::from(6.0),
+                    },
+                    ..Default::default()
+                },
+            )));
+        mouse_area(card).on_press(Message::SelectSlide(idx)).into()
+    }
+    // ------------------------------------------------------------------------
+    // Right Sidebar: 16:9 Live Output Preview + FreeShow Clear Layer Strip
+    // ------------------------------------------------------------------------
+    fn view_output_sidebar(&self) -> Element<'_, Message> {
+        let active_slide = &self.slides[self.current_index];
+        let projector_active = self.projector_window_id.is_some();
+        let live_preview = container(projector::view(
+            active_slide,
+            self.current_background_frame(),
+            &self.config,
+            self.is_blackout,
+            self.is_text_cleared,
+        ))
+        .width(Length::Fill)
+        .height(Length::Fixed(185.0));
+        // FreeShow-style compact clear strip right below the live monitor
+        let clear_strip = row::with_capacity(3)
+            .spacing(4)
+            .push(
+                button::standard("Clear BG")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::StopBackgroundMedia),
+            )
+            .push(
+                button::standard("Clear Slide")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::ToggleClearText),
+            )
+            .push(
+                button::destructive("Blackout")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::ToggleBlackout),
+            );
+        let transport_row = row::with_capacity(3)
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .push(
+                button::standard("← Prev")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::PreviousSlide),
+            )
+            .push(text::caption(format!(
+                "{} / {}",
+                self.current_index + 1,
+                self.slides.len()
+            )))
+            .push(
+                button::suggested("Next →")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::NextSlide),
+            );
+        let mut media_controls = column::with_capacity(3)
+            .spacing(6)
+            .push(text::caption("Background & Capture"))
+            .push(
+                row::with_capacity(2)
+                    .spacing(6)
+                    .push(
+                        button::standard("Load Video")
+                            .width(Length::FillPortion(1))
+                            .on_press(Message::OpenVideoBackgroundClicked),
+                    )
+                    .push(
+                        button::standard("Refresh Screens")
+                            .width(Length::FillPortion(1))
+                            .on_press(Message::RefreshCaptureSources),
+                    ),
+            );
+        if let Some(first_source) = self.capture_sources.first() {
+            let label = match first_source {
+                CaptureSource::Monitor { name, .. } => format!("Capture: {name}"),
+                CaptureSource::Window { title, .. } => format!("Capture: {title}"),
+            };
+            media_controls = media_controls.push(
+                button::standard(label)
+                    .width(Length::Fill)
+                    .on_press(Message::StartScreenCapture(first_source.clone())),
+            );
+        }
+        container(
+            column::with_capacity(5)
+                .spacing(10)
+                .push(
+                    row::with_capacity(3)
+                        .align_y(Alignment::Center)
+                        .push(text::heading("Output Preview"))
+                        .push(Space::new().width(Length::Fill))
+                        .push(text::caption(if projector_active {
+                            "LIVE"
+                        } else {
+                            "OFFLINE"
+                        })),
+                )
+                .push(live_preview)
+                .push(clear_strip)
+                .push(transport_row)
+                .push(media_controls),
+        )
+        .width(Length::FillPortion(3))
+        .height(Length::Fill)
+        .padding(10)
+        .class(cosmic::theme::Container::Card)
+        .into()
+    }
+    // ------------------------------------------------------------------------
+    // Bottom Resource Drawer: Songs & Sermons Library Browser
+    // ------------------------------------------------------------------------
+    fn view_bottom_drawer(&self) -> Element<'_, Message> {
+        let all_tab = if self.library_filter == LibraryFilter::All {
+            button::suggested("All Library").on_press(Message::SetLibraryFilter(LibraryFilter::All))
+        } else {
+            button::standard("All Library").on_press(Message::SetLibraryFilter(LibraryFilter::All))
+        };
+        let songs_tab = if self.library_filter == LibraryFilter::Songs {
+            button::suggested("Songs").on_press(Message::SetLibraryFilter(LibraryFilter::Songs))
+        } else {
+            button::standard("Songs").on_press(Message::SetLibraryFilter(LibraryFilter::Songs))
+        };
+        let sermons_tab = if self.library_filter == LibraryFilter::Sermons {
+            button::suggested("Sermons").on_press(Message::SetLibraryFilter(LibraryFilter::Sermons))
+        } else {
+            button::standard("Sermons").on_press(Message::SetLibraryFilter(LibraryFilter::Sermons))
+        };
+        let search_input = text_input(
+            "Filter Songs & Sermons (or type Scripture ref like John 3:16)...",
+            &self.search_query,
+        )
+        .width(Length::Fixed(420.0))
+        .on_input(Message::SearchQueryChanged);
+        let drawer_header = row::with_capacity(6)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(text::heading("Songs & Sermons"))
+            .push(all_tab)
+            .push(songs_tab)
+            .push(sermons_tab)
+            .push(Space::new().width(Length::Fill))
+            .push(search_input);
+        let mut results_list = column::with_capacity(self.search_results.len()).spacing(4);
+        if self.search_query.is_empty() {
+            results_list = results_list.push(text::caption(
+                        "Type in the search box to browse imported Songs & Sermons, or click 'Import XML / MD' in the top bar.",
+                        ));
+        } else {
+            for hit in &self.search_results {
+                let matches_filter = match (self.library_filter, hit) {
+                    (LibraryFilter::All, _) => true,
+                    (LibraryFilter::Songs, SearchHit::Song(_)) => true,
+                    (LibraryFilter::Sermons, SearchHit::Preaching(_)) => true,
+                    _ => false,
+                };
+                if !matches_filter {
+                    continue;
+                }
+                let (badge, title, snippet) = match hit {
+                    SearchHit::Song(s) => (
+                        "[SONG]",
+                        format!("{} ({})", s.title, s.section_label),
+                        s.lyrics.replace('\n', " / "),
+                    ),
+                    SearchHit::Preaching(p) => (
+                        "[SERMON]",
+                        format!("{} — {}", p.sermon_title, p.heading),
+                        p.body.replace('\n', " "),
+                    ),
+                    SearchHit::Scripture(v) => (
+                        "[BIBLE]",
+                        format!("{} {}:{} ({})", v.book, v.chapter, v.verse, v.translation),
+                        v.text.clone(),
+                    ),
+                };
+                let row_btn = button::standard(format!("{badge}  {title}  —  {snippet}"))
+                    .width(Length::Fill)
+                    .on_press(Message::AddSearchHitToService(hit.clone()));
+                results_list = results_list.push(row_btn);
+            }
+        }
+        container(
+            column::with_capacity(2)
+                .spacing(8)
+                .push(drawer_header)
+                .push(widget::scrollable(results_list).height(Length::Fill)),
+        )
+        .width(Length::Fill)
+        .height(Length::FillPortion(3))
+        .padding(10)
+        .class(cosmic::theme::Container::Card)
+        .into()
+    }
+    // ========================================================================
+    // 3. Dedicated "Settings" Workspace (Projector Settings + Mobile Remote QR)
+    // ========================================================================
+    fn view_settings_workspace(&self) -> Element<'_, Message> {
+        let projector_card = container(
+            column::with_capacity(6)
+                .spacing(14)
+                .push(text::title4("Projector Display Settings"))
+                .push(text::body(format!(
+                    "Main Slide Font Size: {}px",
+                    self.config.projector_main_font_size
+                )))
+                .push(slider(
+                    24..=96,
+                    self.config.projector_main_font_size,
+                    Message::SetProjectorFontSize,
+                ))
+                .push(text::body("Default Bible Translation"))
+                .push(
+                    text_input("ESV", &self.config.default_bible_translation)
+                        .width(Length::Fixed(240.0))
+                        .on_input(Message::SetDefaultTranslation),
+                )
+                .push(
+                    toggler(self.config.loop_background_videos)
+                        .label("Loop Background Videos Automatically".to_string())
+                        .on_toggle(Message::ToggleLoopVideos),
+                ),
+        )
+        .width(Length::FillPortion(1))
+        .height(Length::Fill)
+        .padding(20)
+        .class(cosmic::theme::Container::Card);
+        let remote_card = container(if let Some(ref data) = self.qr_data {
+            column::with_capacity(5)
+                .spacing(12)
+                .align_x(Alignment::Center)
+                .push(text::title4("Mobile Stage Remote"))
+                .push(text::caption(
+                    "Scan this QR code from a phone or tablet on the same Wi-Fi network.",
+                ))
+                .push(qr_code(data).cell_size(6))
+                .push(text::heading(format!("PIN: {}", self.remote_server.pin)))
+                .push(text::body(&self.remote_server.connect_url))
+        } else {
+            column::with_capacity(2)
+                .spacing(10)
+                .push(text::title4("Mobile Stage Remote"))
+                .push(text::caption("Remote WebSocket server offline"))
+        })
+        .width(Length::FillPortion(1))
+        .height(Length::Fill)
+        .padding(20)
+        .class(cosmic::theme::Container::Card);
+        row::with_capacity(2)
+            .spacing(12)
+            .height(Length::Fill)
+            .push(projector_card)
+            .push(remote_card)
+            .into()
+    }
+}
+/// Assigns FreeShow-style color-coded header accents based on slide section title.
+fn slide_badge_color(title: &str) -> Color {
+    let lower = title.to_lowercase();
+    if lower.contains("chorus") || lower.contains("refrain") {
+        Color::from_rgb(0.16, 0.56, 0.44) // Emerald green
+    } else if lower.contains("bridge") || lower.contains("tag") {
+        Color::from_rgb(0.75, 0.42, 0.14) // Warm amber
+    } else if lower.contains(':') {
+        Color::from_rgb(0.46, 0.30, 0.72) // Scripture purple
+    } else {
+        Color::from_rgb(0.20, 0.44, 0.74) // Default Verse/Slide blue
+    }
+}

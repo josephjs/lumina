@@ -1,0 +1,53 @@
+[package]
+name = "lumina"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101.0"
+description = "Lumina presentation, scripture, song, and media suite for Pop!_OS"
+
+[dependencies]
+# Core COSMIC GUI Toolkit (Supports both Wayland and X11 via winit)
+libcosmic = { git = "https://github.com/pop-os/libcosmic", default-features = false, features = [
+    "dbus-config",
+    "multi-window",
+    "qr_code",
+    "smol",
+    "wayland",
+    "winit",
+    "xdg-portal",
+] }
+
+# Async Runtime & Diagnostics
+tokio = { version = "1.49", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+# Searchable Songs, Preachings & Bible (SQLite + FTS5 full-text search)
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
+
+# Screen Capture (Supports X11 & Wayland/PipeWire)
+xcap = "0.11"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+# Hardware-Accelerated Video Playback (MP4, MKV, WebM + Audio)
+gstreamer = "0.23"
+gstreamer-app = "0.23"
+gstreamer-video = "0.23"
+
+# Presentation Remote Control (Embedded LAN WebSocket Server)
+axum = { version = "0.8", features = ["ws"] }
+local-ip-address = "0.6"
+
+# added
+quick-xml = "0.37"
+dirs = "6.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+trim-paths = "object"

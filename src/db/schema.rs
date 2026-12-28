@@ -1,0 +1,440 @@
+use crate::app::SlideContent;
+use sqlx::{
+    FromRow, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+};
+use std::path::Path;
+use std::str::FromStr;
+
+#[derive(Debug, Clone, FromRow)]
+pub struct SongSlide {
+    pub id: i64,
+    pub song_id: i64,
+    pub title: String,
+    pub author: String,
+    pub ccli: String,
+    pub section_label: String,
+    pub slide_order: i64,
+    pub lyrics: String,
+}
+
+impl From<SongSlide> for SlideContent {
+    fn from(s: SongSlide) -> Self {
+        let footer = if s.ccli.is_empty() {
+            format!("{} • {}", s.title, s.section_label)
+        } else {
+            format!("{} ({}) • CCLI #{}", s.title, s.section_label, s.ccli)
+        };
+        Self {
+            title: format!("{} - {}", s.title, s.section_label),
+            body: s.lyrics,
+            footer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct PreachingSlide {
+    pub id: i64,
+    pub sermon_id: i64,
+    pub sermon_title: String,
+    pub speaker: String,
+    pub slide_order: i64,
+    pub heading: String,
+    pub body: String,
+}
+
+impl From<PreachingSlide> for SlideContent {
+    fn from(p: PreachingSlide) -> Self {
+        let footer = if p.speaker.is_empty() {
+            p.sermon_title
+        } else {
+            format!("{} • {}", p.sermon_title, p.speaker)
+        };
+        Self {
+            title: p.heading,
+            body: p.body,
+            footer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct BibleVerse {
+    pub id: i64,
+    pub translation: String,
+    pub book: String,
+    pub chapter: i64,
+    pub verse: i64,
+    pub text: String,
+}
+
+impl From<BibleVerse> for SlideContent {
+    fn from(v: BibleVerse) -> Self {
+        let reference = format!("{} {}:{}", v.book, v.chapter, v.verse);
+        Self {
+            title: reference.clone(),
+            body: v.text,
+            footer: format!("{} • {}", reference, v.translation),
+        }
+    }
+}
+
+/// Unified search result returned to the Operator Console search bar.
+#[derive(Debug, Clone)]
+pub enum SearchHit {
+    Song(SongSlide),
+    Preaching(PreachingSlide),
+    Scripture(BibleVerse),
+}
+
+impl SearchHit {
+    pub fn into_slide(self) -> SlideContent {
+        match self {
+            SearchHit::Song(s) => s.into(),
+            SearchHit::Preaching(p) => p.into(),
+            SearchHit::Scripture(v) => v.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LuminaDb {
+    pub(crate) pool: SqlitePool,
+}
+
+impl LuminaDb {
+    /// Opens (or creates) the SQLite database with WAL mode and initializes FTS5 tables.
+    pub async fn connect(db_path: impl AsRef<Path>) -> Result<Self, sqlx::Error> {
+        let path_str = db_path.as_ref().to_string_lossy();
+        let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", path_str))?
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .foreign_keys(true);
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect_with(options)
+            .await?;
+
+        let db = Self { pool };
+        db.init_schema().await?;
+        Ok(db)
+    }
+
+    async fn init_schema(&self) -> Result<(), sqlx::Error> {
+        sqlx::raw_sql(
+            r#"
+            -- ==========================================================
+            -- 1. SONGS & LYRIC SLIDES
+            -- ==========================================================
+            CREATE TABLE IF NOT EXISTS songs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                author TEXT NOT NULL DEFAULT '',
+                ccli TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS song_slides (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                section_label TEXT NOT NULL DEFAULT 'Verse',
+                slide_order INTEGER NOT NULL DEFAULT 0,
+                lyrics TEXT NOT NULL
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS song_slides_fts USING fts5(
+                title,
+                lyrics,
+                tokenize = 'porter unicode61'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS song_slides_ai AFTER INSERT ON song_slides BEGIN
+                INSERT INTO song_slides_fts(rowid, title, lyrics)
+                SELECT new.id, s.title, new.lyrics FROM songs s WHERE s.id = new.song_id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS song_slides_ad AFTER DELETE ON song_slides BEGIN
+                DELETE FROM song_slides_fts WHERE rowid = old.id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS song_slides_au AFTER UPDATE ON song_slides BEGIN
+                UPDATE song_slides_fts SET lyrics = new.lyrics WHERE rowid = new.id;
+            END;
+
+            -- ==========================================================
+            -- 2. PREACHINGS / SERMON OUTLINES
+            -- ==========================================================
+            CREATE TABLE IF NOT EXISTS sermons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                speaker TEXT NOT NULL DEFAULT '',
+                preached_date TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS preaching_slides (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sermon_id INTEGER NOT NULL REFERENCES sermons(id) ON DELETE CASCADE,
+                slide_order INTEGER NOT NULL DEFAULT 0,
+                heading TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS preaching_slides_fts USING fts5(
+                sermon_title,
+                heading,
+                body,
+                tokenize = 'porter unicode61'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS preaching_slides_ai AFTER INSERT ON preaching_slides BEGIN
+                INSERT INTO preaching_slides_fts(rowid, sermon_title, heading, body)
+                SELECT new.id, sm.title, new.heading, new.body FROM sermons sm WHERE sm.id = new.sermon_id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS preaching_slides_ad AFTER DELETE ON preaching_slides BEGIN
+                DELETE FROM preaching_slides_fts WHERE rowid = old.id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS preaching_slides_au AFTER UPDATE ON preaching_slides BEGIN
+                UPDATE preaching_slides_fts
+                SET heading = new.heading, body = new.body
+                WHERE rowid = new.id;
+            END;
+
+            -- ==========================================================
+            -- 3. BIBLE VERSES (Multi-Translation)
+            -- ==========================================================
+            CREATE TABLE IF NOT EXISTS bible_verses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                translation TEXT NOT NULL,
+                book TEXT NOT NULL,
+                chapter INTEGER NOT NULL,
+                verse INTEGER NOT NULL,
+                text TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_bible_ref
+                ON bible_verses(translation, book COLLATE NOCASE, chapter, verse);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS bible_verses_fts USING fts5(
+                text,
+                content = 'bible_verses',
+                content_rowid = 'id',
+                tokenize = 'porter unicode61'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS bible_verses_ai AFTER INSERT ON bible_verses BEGIN
+                INSERT INTO bible_verses_fts(rowid, text) VALUES (new.id, new.text);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS bible_verses_ad AFTER DELETE ON bible_verses BEGIN
+                INSERT INTO bible_verses_fts(bible_verses_fts, rowid, text)
+                VALUES ('delete', old.id, old.text);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS bible_verses_au AFTER UPDATE ON bible_verses BEGIN
+                INSERT INTO bible_verses_fts(bible_verses_fts, rowid, text)
+                VALUES ('delete', old.id, old.text);
+                INSERT INTO bible_verses_fts(rowid, text) VALUES (new.id, new.text);
+            END;
+            "#,
+        )
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Instant unified search across Songs, Preachings, and Bible Verses.
+    /// Automatically detects scripture references (e.g., "John 3:16" or "1 Cor 13:4").
+    pub async fn search_all(
+        &self,
+        raw_query: &str,
+        preferred_translation: &str,
+        limit: i64,
+    ) -> Result<Vec<SearchHit>, sqlx::Error> {
+        let trimmed = raw_query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut results = Vec::new();
+
+        // 1. Check if the user typed an exact/partial Bible reference (e.g., "John 3:16")
+        if let Some((book_prefix, chapter, verse)) = parse_scripture_reference(trimmed) {
+            let verses = self
+                .lookup_scripture_ref(&book_prefix, chapter, verse, preferred_translation, limit)
+                .await?;
+            results.extend(verses.into_iter().map(SearchHit::Scripture));
+        }
+
+        // Convert raw user input into a safe FTS5 prefix query
+        let Some(fts_query) = sanitize_fts_prefix_query(trimmed) else {
+            return Ok(results);
+        };
+
+        // 2. Search Songs via FTS5 BM25 ranking
+        let song_hits = sqlx::query_as::<_, SongSlide>(
+            r#"
+            SELECT
+                ss.id, ss.song_id, s.title, s.author, s.ccli,
+                ss.section_label, ss.slide_order, ss.lyrics
+            FROM song_slides_fts fts
+            JOIN song_slides ss ON ss.id = fts.rowid
+            JOIN songs s ON s.id = ss.song_id
+            WHERE song_slides_fts MATCH ?1
+            ORDER BY bm25(song_slides_fts, 2.0, 1.0)
+            LIMIT ?2
+            "#,
+        )
+        .bind(&fts_query)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        results.extend(song_hits.into_iter().map(SearchHit::Song));
+        // 3. Search Preaching Slides via FTS5 BM25 ranking
+        let preaching_hits = sqlx::query_as::<_, PreachingSlide>(
+            r#"
+            SELECT
+            ps.id, ps.sermon_id, sm.title AS sermon_title, sm.speaker,
+            ps.slide_order, ps.heading, ps.body
+            FROM preaching_slides_fts fts
+            JOIN preaching_slides ps ON ps.id = fts.rowid
+            JOIN sermons sm ON sm.id = ps.sermon_id
+            WHERE preaching_slides_fts MATCH ?1
+            ORDER BY bm25(preaching_slides_fts, 1.5, 2.0, 1.0)
+            LIMIT ?2
+            "#,
+        )
+        .bind(&fts_query)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        results.extend(preaching_hits.into_iter().map(SearchHit::Preaching));
+        // 4. Search Bible Verse text via FTS5
+        let bible_hits = sqlx::query_as::<_, BibleVerse>(
+            r#"
+            SELECT bv.id, bv.translation, bv.book, bv.chapter, bv.verse, bv.text
+            FROM bible_verses_fts fts
+            JOIN bible_verses bv ON bv.id = fts.rowid
+            WHERE bible_verses_fts MATCH ?1
+            AND bv.translation = ?2
+            ORDER BY bm25(bible_verses_fts)
+            LIMIT ?3
+            "#,
+        )
+        .bind(&fts_query)
+        .bind(preferred_translation)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        results.extend(bible_hits.into_iter().map(SearchHit::Scripture));
+        Ok(results)
+    }
+    async fn lookup_scripture_ref(
+        &self,
+        book_prefix: &str,
+        chapter: i64,
+        verse: Option<i64>,
+        translation: &str,
+        limit: i64,
+    ) -> Result<Vec<BibleVerse>, sqlx::Error> {
+        let like_pattern = format!("{}%", book_prefix);
+        if let Some(v) = verse {
+            sqlx::query_as::<_, BibleVerse>(
+                r#"
+            SELECT id, translation, book, chapter, verse, text
+            FROM bible_verses
+            WHERE translation = ?1
+            AND book LIKE ?2 COLLATE NOCASE
+            AND chapter = ?3
+            AND verse >= ?4
+            ORDER BY book, verse ASC
+            LIMIT ?5
+            "#,
+            )
+            .bind(translation)
+            .bind(&like_pattern)
+            .bind(chapter)
+            .bind(v)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+        } else {
+            sqlx::query_as::<_, BibleVerse>(
+                r#"
+            SELECT id, translation, book, chapter, verse, text
+            FROM bible_verses
+            WHERE translation = ?1
+            AND book LIKE ?2 COLLATE NOCASE
+            AND chapter = ?3
+            ORDER BY book, verse ASC
+            LIMIT ?4
+            "#,
+            )
+            .bind(translation)
+            .bind(&like_pattern)
+            .bind(chapter)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
+        }
+    }
+}
+/// Converts raw user text into a safe FTS5 prefix expression so special characters
+/// never cause SQLite FTS syntax errors.
+fn sanitize_fts_prefix_query(input: &str) -> Option<String> {
+    let tokens: Vec<String> = input
+        .split_whitespace()
+        .filter_map(|word| {
+            let clean: String = word
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '\'')
+                .collect();
+            if clean.is_empty() { None } else { Some(clean) }
+        })
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let last_idx = tokens.len() - 1;
+    let formatted: Vec<String> = tokens
+        .into_iter()
+        .enumerate()
+        .map(|(i, tok)| {
+            if i == last_idx {
+                format!("{}*", tok)
+            } else {
+                tok
+            }
+        })
+        .collect();
+    Some(formatted.join(" "))
+}
+/// Parses queries like "John 3:16", "1 John 4:8", or "Psalm 23" into (book, chapter, Option).
+fn parse_scripture_reference(input: &str) -> Option<(String, i64, Option<i64>)> {
+    let parts: Vec<&str> = input.split_whitespace().collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let ref_part = parts.last()?;
+    let book_part = parts[..parts.len() - 1].join(" ");
+    if book_part.is_empty() {
+        return None;
+    }
+    if let Some((chap_str, verse_str)) = ref_part.split_once(':') {
+        let chapter = chap_str.parse::<i64>().ok()?;
+        let verse = if verse_str.is_empty() {
+            None
+        } else {
+            let start_verse = verse_str.split('-').next()?;
+            Some(start_verse.parse::<i64>().ok()?)
+        };
+        Some((book_part, chapter, verse))
+    } else {
+        let chapter = ref_part.parse::<i64>().ok()?;
+        Some((book_part, chapter, None))
+    }
+}
