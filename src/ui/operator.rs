@@ -104,7 +104,7 @@ impl LuminaApp {
     fn view_show_workspace(&self) -> Element<'_, Message> {
         let upper_stage = row::with_capacity(3)
             .spacing(8)
-            .height(Length::FillPortion(7))
+            .height(Length::FillPortion(8))
             .push(self.view_project_sidebar())
             .push(self.view_slide_grid())
             .push(self.view_output_sidebar());
@@ -346,40 +346,23 @@ impl LuminaApp {
 
         // Responsive 16:9 broadcast monitor that scales projector typography proportionally
         // so multi-line lyrics and sermon points always fit cleanly without clipping.
-        let bg_frame = self.current_background_frame();
-        let solid_bg = self.solid_background;
-        let base_config = self.config.clone();
-        let is_blackout = self.is_blackout;
-        let is_text_cleared = self.is_text_cleared;
+        let scaled_config = LuminaConfig {
+            projector_main_font_size: 14,
+            projector_footer_font_size: 10,
+            ..self.config.clone()
+        };
 
-        let monitor_viewport = container(responsive(move |size| {
-            let preview_width = size.width.max(180.0);
-            let scale = (preview_width / 1280.0).clamp(0.18, 0.45);
-
-            let scaled_config = LuminaConfig {
-                projector_main_font_size: ((base_config.projector_main_font_size as f32 * scale)
-                    .round() as u16)
-                    .clamp(11, 24),
-                projector_footer_font_size:
-                    ((base_config.projector_footer_font_size as f32 * scale).round() as u16)
-                        .clamp(8, 13),
-                ..base_config.clone()
-            };
-
-            container(projector::view(
-                active_slide,
-                bg_frame.clone(),
-                solid_bg,
-                scaled_config,
-                is_blackout,
-                is_text_cleared,
-            ))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-        }))
+        let monitor_viewport = container(projector::view(
+            active_slide,
+            self.current_background_frame(),
+            self.solid_background,
+            scaled_config,
+            self.is_blackout,
+            self.is_text_cleared,
+        ))
         .width(Length::Fill)
         .height(Length::FillPortion(3))
+        .clip(true)
         .padding(3)
         .class(cosmic::theme::Container::Custom(Box::new(
             move |_theme: &Theme| container::Style {
@@ -414,17 +397,22 @@ impl LuminaApp {
             .push(Space::new().width(Length::Fill));
 
         // FreeShow-style Layer Clear Strip (3 buttons below transport controls)
-        let clear_strip = row::with_capacity(3)
-            .spacing(6)
+        let clear_strip = row::with_capacity(4)
+            .spacing(4)
             .push(
                 button::standard("Clear BG")
                     .width(Length::FillPortion(1))
                     .on_press(Message::StopBackgroundMedia),
             )
             .push(
-                button::standard("Clear Slide")
+                button::standard("Clear Text")
                     .width(Length::FillPortion(1))
                     .on_press(Message::ToggleClearText),
+            )
+            .push(
+                button::standard("Clear All")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::ClearAll),
             )
             .push(
                 button::destructive("Blackout")
@@ -432,49 +420,64 @@ impl LuminaApp {
                     .on_press(Message::ToggleBlackout),
             );
 
-        // Stage Background & Capture Deck
-        let pause_label = if self.is_video_paused {
-            "Resume Video"
-        } else {
-            "Pause Video"
-        };
+        let mut media_btn_row = row::with_capacity(3).spacing(6).push(
+            button::standard("Load Video")
+                .width(Length::FillPortion(1))
+                .on_press(Message::OpenVideoBackgroundClicked),
+        );
 
-        let mut media_section = column::with_capacity(3)
-            .spacing(6)
-            .push(text::caption("Stage Background & Capture"))
-            .push(
-                row::with_capacity(3)
-                    .spacing(6)
-                    .push(
-                        button::standard("Load Video")
-                            .width(Length::FillPortion(1))
-                            .on_press(Message::OpenVideoBackgroundClicked),
-                    )
-                    .push(
-                        button::standard(pause_label)
-                            .width(Length::FillPortion(1))
-                            .on_press(Message::TogglePauseVideo),
-                    )
-                    .push(
-                        button::standard("Refresh Screens")
-                            .width(Length::FillPortion(1))
-                            .on_press(Message::RefreshCaptureSources),
-                    ),
+        // Stage Background & Capture Deck
+        if self.media_active {
+            let pause_label = if self.is_video_paused {
+                "Resume"
+            } else {
+                "Pause"
+            };
+            media_btn_row = media_btn_row
+                .push(
+                    button::standard(pause_label)
+                        .width(Length::FillPortion(1))
+                        .on_press(Message::TogglePauseVideo),
+                )
+                .push(
+                    button::destructive("Unload")
+                        .width(Length::FillPortion(1))
+                        .on_press(Message::StopBackgroundMedia),
+                );
+        } else {
+            media_btn_row = media_btn_row.push(
+                button::standard("Refresh Screens")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::RefreshCaptureSources),
             );
+        }
 
         if let Some(first_source) = self.capture_sources.first() {
-            let label = match first_source {
-                CaptureSource::Monitor { name, .. } => format!("Share Screen: {name}"),
-                CaptureSource::Window { title, .. } => format!("Share Window: {title}"),
+            let raw_name = match first_source {
+                CaptureSource::Monitor { name, .. } => name.as_str(),
+                CaptureSource::Window { title, .. } => title.as_str(),
             };
-            media_section = media_section.push(
+
+            let short_name: String = if raw_name.chars().count() > 16 {
+                format!("{}…", raw_name.chars().take(15).collect::<String>())
+            } else {
+                raw_name.to_string()
+            };
+
+            let label = match first_source {
+                CaptureSource::Monitor { .. } => format!("Share Screen ({short_name})"),
+                CaptureSource::Window { .. } => format!("Share Window ({short_name})"),
+            };
+
+            media_btn_row = media_btn_row.push(
                 button::standard(label)
                     .width(Length::Fill)
+                    .height(Length::FillPortion(2))
                     .on_press(Message::StartScreenCapture(first_source.clone())),
             );
         }
 
-        let media_card = container(media_section)
+        let media_card = container(media_btn_row)
             .width(Length::Fill)
             .padding(8)
             .class(cosmic::theme::Container::Custom(Box::new(
@@ -489,24 +492,23 @@ impl LuminaApp {
                 },
             )));
 
-        let lower_controls = column::with_capacity(4)
-            .spacing(8)
-            .height(Length::FillPortion(2))
+        let lower_controls = column::with_capacity(3)
+            .spacing(6)
+            .width(Length::Fill)
             .push(transport_row)
             .push(clear_strip)
-            .push(Space::new().height(Length::Fill))
             .push(media_card);
 
         container(
             column::with_capacity(3)
-                .spacing(10)
+                .spacing(6)
                 .push(header)
                 .push(monitor_viewport)
-                .push(lower_controls),
+                .push(widget::scrollable(lower_controls).height(Length::FillPortion(2))),
         )
         .width(Length::FillPortion(2))
         .height(Length::Fill)
-        .padding(10)
+        .padding(8)
         .class(cosmic::theme::Container::Card)
         .into()
     }
@@ -591,7 +593,7 @@ impl LuminaApp {
                 .push(widget::scrollable(results_list).height(Length::Fill)),
         )
         .width(Length::Fill)
-        .height(Length::FillPortion(3))
+        .height(Length::FillPortion(2))
         .padding(10)
         .class(cosmic::theme::Container::Card)
         .into()

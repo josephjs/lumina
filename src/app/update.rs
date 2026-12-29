@@ -680,38 +680,17 @@ impl LuminaApp {
             // ================================================================
             // Video Playback & Screen Capture
             // ================================================================
-            Message::MediaFrameTick => {}
-            Message::OpenVideoBackgroundClicked => {
-                return Task::perform(
-                    async move {
-                        let filter = FileFilter::new("Video Files")
-                            .glob(".mp4")
-                            .glob(".mkv")
-                            .glob("*.webm");
-                        file_chooser::open::Dialog::new()
-                            .title("Select Background Video (MP4, MKV, WebM)")
-                            .filter(filter)
-                            .open_file()
-                            .await
-                            .ok()
-                            .and_then(|response| response.url().to_file_path().ok())
-                    },
-                    |path| cosmic::Action::App(Message::VideoSelected(path)),
-                );
-            }
-            Message::VideoSelected(Some(path)) => {
-                self.capture_engine.stop();
+            Message::MediaFrameTick => {
+                if !self.media_active || self.is_video_paused {
+                    return Task::none();
+                }
                 if let Some(ref vp) = self.video_player {
-                    match vp.load_and_play(path, self.config.loop_background_videos) {
-                        Ok(()) => {
-                            self.media_active = true;
-                            self.is_blackout = false;
-                        }
-                        Err(err) => self.status_banner = Some(err),
+                    if let Some(new_frame) = vp.take_new_frame() {
+                        self.cached_video_frame = Some(new_frame);
                     }
                 }
             }
-            Message::VideoSelected(None) => self.is_video_paused = false,
+
             Message::RefreshCaptureSources => {
                 self.capture_sources = ScreenCaptureEngine::list_sources();
             }
@@ -722,15 +701,19 @@ impl LuminaApp {
                 self.capture_engine.start(source);
                 self.media_active = true;
                 self.is_blackout = false;
+                self.cached_video_frame = None;
             }
+            // stop BG Media
             Message::StopBackgroundMedia => {
+                self.media_active = false;
+                self.is_video_paused = false;
+                self.cached_video_frame = None;
+                self.solid_background = None;
                 self.capture_engine.stop();
                 if let Some(ref vp) = self.video_player {
                     vp.stop();
                 }
-                self.is_video_paused = false;
-                self.media_active = false;
-                self.solid_background = None;
+                self.status_banner = Some("Background media unloaded".into());
             }
 
             Message::TogglePauseVideo => {
@@ -743,6 +726,96 @@ impl LuminaApp {
                         self.is_video_paused = true;
                     }
                 }
+            }
+
+            Message::OpenVideoBackgroundClicked => {
+                return Task::perform(
+                    async move {
+                        let media_filter = FileFilter::new("Video & Audio Files")
+                            .glob("*.mp4")
+                            .glob("*.MP4")
+                            .glob("*.mkv")
+                            .glob("*.MKV")
+                            .glob("*.webm")
+                            .glob("*.WEBM")
+                            .glob("*.mov")
+                            .glob("*.MOV")
+                            .glob("*.avi")
+                            .glob("*.AVI")
+                            .glob("*.m4v")
+                            .glob("*.M4V")
+                            .glob("*.flac")
+                            .glob("*.FLAC");
+                        let all_filter = FileFilter::new("All Files").glob("*");
+
+                        let response = file_chooser::open::Dialog::new()
+                            .title("Select Background Video or Audio")
+                            .filter(media_filter)
+                            .filter(all_filter)
+                            .open_file()
+                            .await
+                            .map_err(|e| format!("File dialog error: {e}"))?;
+
+                        response
+                            .url()
+                            .to_file_path()
+                            .map_err(|_| format!("Unsupported file URL: {}", response.url()))
+                    },
+                    |res| cosmic::Action::App(Message::VideoSelected(res)),
+                );
+            }
+
+            Message::VideoSelected(Ok(path)) => {
+                self.capture_engine.stop();
+                self.is_video_paused = false;
+                self.cached_video_frame = None;
+
+                // Keep solid_background if loading an audio-only file like .flac
+                let is_audio_only = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|ext| ext.eq_ignore_ascii_case("flac"))
+                    .unwrap_or(false);
+
+                if !is_audio_only {
+                    self.solid_background = None;
+                }
+
+                if let Some(ref vp) = self.video_player {
+                    match vp.load_and_play(path.clone(), self.config.loop_background_videos) {
+                        Ok(()) => {
+                            self.media_active = true;
+                            self.is_blackout = false;
+                            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                                self.status_banner = Some(format!("Playing media: {name}"));
+                            }
+                        }
+                        Err(err) => self.status_banner = Some(err),
+                    }
+                } else {
+                    self.status_banner =
+                        Some("GStreamer media player failed to initialize at startup".into());
+                }
+            }
+
+            Message::VideoSelected(Err(err)) => {
+                if !err.to_lowercase().contains("cancel") {
+                    self.status_banner = Some(err);
+                }
+            }
+
+            // clear the video
+            Message::ClearAll => {
+                self.is_text_cleared = true;
+                self.media_active = false;
+                self.is_video_paused = false;
+                self.cached_video_frame = None;
+                self.solid_background = None;
+                self.capture_engine.stop();
+                if let Some(ref vp) = self.video_player {
+                    vp.stop();
+                }
+                self.sync_remote_state();
             }
 
             // ================================================================

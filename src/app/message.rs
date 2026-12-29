@@ -165,11 +165,12 @@ pub enum Message {
     // Video Playback & Screen Capture
     MediaFrameTick,
     OpenVideoBackgroundClicked,
-    VideoSelected(Option<PathBuf>),
+    VideoSelected(Result<PathBuf, String>),
     StopBackgroundMedia,
     RefreshCaptureSources,
     StartScreenCapture(CaptureSource),
     TogglePauseVideo,
+    ClearAll,
 
     // Config & Settings
     ConfigUpdated(LuminaConfig),

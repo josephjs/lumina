@@ -38,12 +38,19 @@ pub fn view<'a>(
 
     let has_video_frame = background_frame.is_some();
 
+    // 2. Bottom Layer: Live Video Frame, Screen Capture Frame, or Custom Solid Color
     let media_layer: Element<'a, Message> = if let Some(handle) = background_frame {
-        image(handle)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .content_fit(ContentFit::Cover)
-            .into()
+        container(
+            image(handle)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(ContentFit::Contain),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true)
+        .class(cosmic::theme::Container::Custom(Box::new(black_backdrop)))
+        .into()
     } else {
         container(Space::new().height(Length::Fill))
             .width(Length::Fill)
@@ -59,7 +66,7 @@ pub fn view<'a>(
     let scrim_alpha = if solid_background.is_some() && !has_video_frame {
         0.0
     } else {
-        config.video_scrim_opacity.clamp(0.0, 1.0)
+        config.video_scrim_opacity.clamp(0.0, 0.45)
     };
 
     let text_scrim = move |_theme: &Theme| container::Style {

@@ -88,6 +88,9 @@ pub struct LuminaApp {
     pub(crate) remote_server: RemoteServer,
     pub(crate) remote_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<RemoteCommand>>>>,
     pub(crate) qr_data: Option<qr_code::Data>,
+
+    // video player related
+    pub(crate) cached_video_frame: Option<widget::image::Handle>,
 }
 
 impl cosmic::Application for LuminaApp {
@@ -189,6 +192,7 @@ impl cosmic::Application for LuminaApp {
             remote_rx,
             qr_data,
             is_video_paused: false,
+            cached_video_frame: None,
         };
 
         let maximize_task = if let Some(id) = operator_window_id {
@@ -244,8 +248,26 @@ impl cosmic::Application for LuminaApp {
         });
 
         // 1. ~60 FPS repaint tick using iced's native window frame subscription
-        let media_tick = if self.media_active {
-            window::frames().map(|_| Message::MediaFrameTick)
+        let media_tick = if self.media_active && !self.is_video_paused {
+            Subscription::run_with("lumina-media-playback", |_| {
+                cosmic::iced::stream::channel(
+                    1,
+                    |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
+                        let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
+                        loop {
+                            handle
+                                .spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(66)).await;
+                                })
+                                .await
+                                .ok();
+                            if output.send(Message::MediaFrameTick).await.is_err() {
+                                break;
+                            }
+                        }
+                    },
+                )
+            })
         } else {
             Subscription::none()
         };
@@ -327,8 +349,9 @@ impl LuminaApp {
     pub(crate) fn current_background_frame(&self) -> Option<widget::image::Handle> {
         self.capture_engine
             .current_frame()
-            .or_else(|| self.video_player.as_ref().and_then(|vp| vp.current_frame()))
+            .or_else(|| self.cached_video_frame.clone())
     }
+
     pub(crate) fn sync_remote_state(&self) {
         static EMPTY_SLIDE: OnceLock<SlideContent> = OnceLock::new();
         let slide = self
