@@ -1,6 +1,8 @@
 # Project Name: Lumina
-## Version: 0.1.0 (using semantic versioning to indicate a polished, stable educational release) Target OS: Pop!_OS 26.04 LTS (Ubuntu 26.04 base, default GNOME/Wayland or X11) GUI Framework: libcosmic, 
-## Features: Screen Capture, Remote control of presentation, searchable songs, searchable preachings, bible integration, ease of use, video playback
+### Version: 0.1.0 (using semantic versioning to indicate a polished, stable educational release) 
+### Target OS: Pop!_OS 26.04 LTS (Ubuntu 26.04 base, default GNOME/Wayland or X11) 
+### GUI Framework: libcosmic, 
+### Features: Screen Capture, Remote control of presentation, searchable songs, searchable preachings, bible integration, ease of use, video playback
 
 ## Project Architecture
 ```
