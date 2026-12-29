@@ -118,15 +118,22 @@ impl cosmic::Application for LuminaApp {
 
         let db_task = Task::perform(
             async move {
-                let data_dir = dirs::data_local_dir()
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join("lumina");
-                let _ = tokio::fs::create_dir_all(&data_dir).await;
-                let db_path = data_dir.join("lumina.db");
+                crate::TOKIO_HANDLE
+                    .get()
+                    .expect("Tokio runtime not initialized")
+                    .spawn(async move {
+                        let data_dir = dirs::data_local_dir()
+                            .unwrap_or_else(|| PathBuf::from("."))
+                            .join("lumina");
+                        let _ = tokio::fs::create_dir_all(&data_dir).await;
+                        let db_path = data_dir.join("lumina.db");
 
-                LuminaDb::connect(db_path)
+                        LuminaDb::connect(db_path)
+                            .await
+                            .map_err(|e| format!("Database error: {e}"))
+                    })
                     .await
-                    .map_err(|e| format!("Database error: {e}"))
+                    .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
             },
             |res| cosmic::Action::App(Message::DatabaseReady(res)),
         );
@@ -227,14 +234,34 @@ impl cosmic::Application for LuminaApp {
             _ => None,
         });
 
+        // 1. ~60 FPS repaint tick using iced's native window frame subscription
         let media_tick = if self.media_active {
-            cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::MediaFrameTick)
+            window::frames().map(|_| Message::MediaFrameTick)
         } else {
             Subscription::none()
         };
 
+        // 2. 1-second countdown timer tick using tokio::time::interval
         let timer_tick = if self.timer_remaining_secs.is_some() {
-            cosmic::iced::time::every(Duration::from_secs(1)).map(|_| Message::TimerTick)
+            Subscription::run_with("lumina-countdown-timer", |_| {
+                cosmic::iced::stream::channel(
+                    8,
+                    |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
+                        let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
+                        loop {
+                            handle
+                                .spawn(async move {
+                                    tokio::time::sleep(Duration::from_secs(1)).await;
+                                })
+                                .await
+                                .ok();
+                            if output.send(Message::TimerTick).await.is_err() {
+                                break;
+                            }
+                        }
+                    },
+                )
+            })
         } else {
             Subscription::none()
         };
