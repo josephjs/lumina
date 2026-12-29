@@ -6,10 +6,11 @@ use cosmic::iced::{Alignment, Background, Color, ContentFit, Length};
 use cosmic::widget::{Space, column, container, image, text};
 use cosmic::{Element, Theme};
 
-/// Renders the audience output with optional live video or screen capture behind text.
+/// Renders the audience output with live video, screen capture, or custom solid background.
 pub fn view<'a>(
     slide: &'a SlideContent,
     background_frame: Option<image::Handle>,
+    solid_background: Option<Color>,
     config: &'a LuminaConfig,
     is_blackout: bool,
     is_text_cleared: bool,
@@ -20,16 +21,23 @@ pub fn view<'a>(
         ..Default::default()
     };
 
-    // 1. Blackout [B]: cuts both video/capture and text to pure black
     if is_blackout {
-        return container(Space::new())
+        return container(Space::new().height(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fill)
             .class(cosmic::theme::Container::Custom(Box::new(black_backdrop)))
             .into();
     }
 
-    // 2. Bottom Layer: Live Video Frame, Screen Capture Frame, or Solid Black
+    let base_color = solid_background.unwrap_or(Color::BLACK);
+    let solid_backdrop = move |_theme: &Theme| container::Style {
+        background: Some(Background::Color(base_color)),
+        text_color: Some(Color::WHITE),
+        ..Default::default()
+    };
+
+    let has_video_frame = background_frame.is_some();
+
     let media_layer: Element<'a, Message> = if let Some(handle) = background_frame {
         image(handle)
             .width(Length::Fill)
@@ -37,20 +45,23 @@ pub fn view<'a>(
             .content_fit(ContentFit::Cover)
             .into()
     } else {
-        container(container(Space::new()))
+        container(Space::new().height(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fill)
-            .class(cosmic::theme::Container::Custom(Box::new(black_backdrop)))
+            .class(cosmic::theme::Container::Custom(Box::new(solid_backdrop)))
             .into()
     };
 
-    // 3. Clear Text [C]: keeps motion video / screen capture playing with no text overlay
     if is_text_cleared {
         return media_layer;
     }
 
-    // 4. Top Layer: Semi-transparent readability scrim + centered typography
-    let scrim_alpha = config.video_scrim_opacity.clamp(0.0, 1.0);
+    let scrim_alpha = if solid_background.is_some() && !has_video_frame {
+        0.0
+    } else {
+        config.video_scrim_opacity.clamp(0.0, 1.0)
+    };
+
     let text_scrim = move |_theme: &Theme| container::Style {
         background: Some(Background::Color(Color::from_rgba(
             0.0,

@@ -1,10 +1,10 @@
-use super::{LuminaApp, Message};
+use super::{LuminaApp, Message, SlideContent};
 use crate::media::ScreenCaptureEngine;
 use cosmic::app::Task;
 use cosmic::dialog::file_chooser::{self, FileFilter};
 use cosmic::iced::keyboard::{Key, key::Named};
 use cosmic::iced::window;
-use cosmic::iced::{Point, Size};
+use cosmic::iced::{Color, Point, Size};
 
 impl LuminaApp {
     pub(super) fn handle_message(&mut self, message: Message) -> Task<Message> {
@@ -21,7 +21,7 @@ impl LuminaApp {
             }
 
             // ================================================================
-            // Multi-Window Lifecycle
+            // Multi-Window Lifecycle (Projector + Content Creator)
             // ================================================================
             Message::ToggleProjectorWindow => {
                 if let Some(proj_id) = self.projector_window_id.take() {
@@ -52,9 +52,33 @@ impl LuminaApp {
                 self.projector_window_id = Some(id);
             }
 
+            Message::ToggleCreatorWindow => {
+                if let Some(creator_id) = self.creator_window_id.take() {
+                    return window::close(creator_id).map(cosmic::Action::App);
+                } else {
+                    let settings = window::Settings {
+                        size: Size::new(820.0, 620.0),
+                        decorations: true,
+                        resizable: true,
+                        ..Default::default()
+                    };
+
+                    let (id, open_task) = window::open(settings);
+                    self.creator_window_id = Some(id);
+                    return open_task
+                        .map(|id| cosmic::Action::App(Message::CreatorWindowOpened(id)));
+                }
+            }
+
+            Message::CreatorWindowOpened(id) => {
+                self.creator_window_id = Some(id);
+            }
+
             Message::WindowClosed(id) => {
                 if Some(id) == self.projector_window_id {
                     self.projector_window_id = None;
+                } else if Some(id) == self.creator_window_id {
+                    self.creator_window_id = None;
                 } else if Some(id) == self.operator_window_id {
                     self.capture_engine.stop();
                     if let Some(ref vp) = self.video_player {
@@ -65,14 +89,15 @@ impl LuminaApp {
             }
 
             Message::WindowOpened(id) => {
-                if !self.did_initial_maximize && Some(id) != self.projector_window_id {
+                if !self.did_initial_maximize
+                    && Some(id) != self.projector_window_id
+                    && Some(id) != self.creator_window_id
+                {
                     self.did_initial_maximize = true;
                     self.operator_window_id = Some(id);
-                    let title_task = cosmic::command::set_title(id, "Lumina".to_string());
-                    let size_task = window::monitor_size(id).map(move |size| {
+                    return window::monitor_size(id).map(move |size| {
                         cosmic::Action::App(Message::MonitorSizeFetched(id, size))
                     });
-                    return Task::batch([title_task, size_task]);
                 }
             }
 
@@ -90,16 +115,199 @@ impl LuminaApp {
             }
 
             // ================================================================
+            // Content Creator Window Inputs & Actions
+            // ================================================================
+            Message::SetCreatorTab(tab) => {
+                self.creator_tab = tab;
+            }
+
+            Message::CreatorSongTitleChanged(val) => self.creator_song_title = val,
+            Message::CreatorSongAuthorChanged(val) => self.creator_song_author = val,
+            Message::CreatorSongCcliChanged(val) => self.creator_song_ccli = val,
+            Message::CreatorSongLyricsChanged(val) => self.creator_song_lyrics = val,
+
+            Message::SaveCreatedSong => {
+                let Some(db) = self.db.clone() else {
+                    self.status_banner = Some("Database not ready yet".into());
+                    return Task::none();
+                };
+                let title = self.creator_song_title.trim().to_string();
+                let author = self.creator_song_author.trim().to_string();
+                let ccli = self.creator_song_ccli.trim().to_string();
+                let raw_lyrics = self.creator_song_lyrics.trim().to_string();
+
+                if title.is_empty() || raw_lyrics.is_empty() {
+                    self.status_banner = Some("Song title and lyrics are required".into());
+                    return Task::none();
+                }
+
+                let sections = parse_song_sections(&raw_lyrics);
+                self.creator_song_title.clear();
+                self.creator_song_author.clear();
+                self.creator_song_ccli.clear();
+                self.creator_song_lyrics.clear();
+
+                return Task::perform(
+                    async move {
+                        let slides = db
+                            .create_song(&title, &author, &ccli, &sections)
+                            .await
+                            .map_err(|e| format!("Failed to save song: {e}"))?;
+                        Ok((format!("Created song '{title}'"), slides))
+                    },
+                    |res| cosmic::Action::App(Message::ContentCreated(res)),
+                );
+            }
+
+            Message::CreatorSermonTitleChanged(val) => self.creator_sermon_title = val,
+            Message::CreatorSermonSpeakerChanged(val) => self.creator_sermon_speaker = val,
+            Message::CreatorSermonBodyChanged(val) => self.creator_sermon_body = val,
+
+            Message::SaveCreatedSermon => {
+                let Some(db) = self.db.clone() else {
+                    self.status_banner = Some("Database not ready yet".into());
+                    return Task::none();
+                };
+                let title = self.creator_sermon_title.trim().to_string();
+                let speaker = self.creator_sermon_speaker.trim().to_string();
+                let raw_body = self.creator_sermon_body.trim().to_string();
+
+                if title.is_empty() || raw_body.is_empty() {
+                    self.status_banner = Some("Sermon title and content are required".into());
+                    return Task::none();
+                }
+
+                let slides = parse_sermon_blocks(&title, &raw_body);
+                self.creator_sermon_title.clear();
+                self.creator_sermon_speaker.clear();
+                self.creator_sermon_body.clear();
+
+                return Task::perform(
+                    async move {
+                        let created = db
+                            .create_sermon(&title, &speaker, &slides)
+                            .await
+                            .map_err(|e| format!("Failed to save sermon: {e}"))?;
+                        Ok((format!("Created sermon '{title}'"), created))
+                    },
+                    |res| cosmic::Action::App(Message::ContentCreated(res)),
+                );
+            }
+
+            Message::ContentCreated(Ok((banner, new_slides))) => {
+                self.status_banner = Some(banner);
+                if !new_slides.is_empty() {
+                    let first_new_idx = self.slides.len();
+                    self.slides.extend(new_slides);
+                    self.current_index = first_new_idx;
+                    self.is_blackout = false;
+                    self.is_text_cleared = false;
+                    self.sync_remote_state();
+                }
+                if !self.search_query.is_empty() {
+                    let q = self.search_query.clone();
+                    return self.handle_message(Message::SearchQueryChanged(q));
+                }
+            }
+
+            Message::ContentCreated(Err(err)) => {
+                self.status_banner = Some(err);
+            }
+
+            // ================================================================
+            // Countdown Timer Controls
+            // ================================================================
+            Message::CreatorTimerLabelChanged(val) => self.creator_timer_label = val,
+            Message::CreatorTimerMinutesChanged(val) => self.creator_timer_minutes = val,
+            Message::CreatorTimerSecondsChanged(val) => self.creator_timer_seconds = val,
+
+            Message::StartCountdownTimer => {
+                let mins: u64 = self.creator_timer_minutes.trim().parse().unwrap_or(0);
+                let secs: u64 = self.creator_timer_seconds.trim().parse().unwrap_or(0);
+                let total = mins * 60 + secs;
+                if total == 0 {
+                    self.status_banner = Some("Enter a timer duration greater than 0".into());
+                    return Task::none();
+                }
+                let label = if self.creator_timer_label.trim().is_empty() {
+                    "Service Starts In".to_string()
+                } else {
+                    self.creator_timer_label.trim().to_string()
+                };
+                self.timer_remaining_secs = Some(total);
+                let formatted = format!("{:02}:{:02}", total / 60, total % 60);
+                let timer_slide = SlideContent {
+                    title: format!("Timer: {label}"),
+                    body: format!("{label}\n\n{formatted}"),
+                    footer: "Countdown Timer".into(),
+                };
+                if let Some(idx) = self.timer_slide_index.filter(|&i| i < self.slides.len()) {
+                    self.slides[idx] = timer_slide;
+                    self.current_index = idx;
+                } else {
+                    self.slides.push(timer_slide);
+                    let idx = self.slides.len() - 1;
+                    self.timer_slide_index = Some(idx);
+                    self.current_index = idx;
+                }
+                self.is_blackout = false;
+                self.is_text_cleared = false;
+                self.sync_remote_state();
+            }
+            Message::StopCountdownTimer => {
+                self.timer_remaining_secs = None;
+            }
+            Message::TimerTick => {
+                if let Some(rem) = self.timer_remaining_secs {
+                    let next = rem.saturating_sub(1);
+                    let label = if self.creator_timer_label.trim().is_empty() {
+                        "Service Starts In".to_string()
+                    } else {
+                        self.creator_timer_label.trim().to_string()
+                    };
+                    let formatted = format!("{:02}:{:02}", next / 60, next % 60);
+                    if let Some(idx) = self.timer_slide_index.filter(|&i| i < self.slides.len()) {
+                        self.slides[idx].body = format!("{label}\n\n{formatted}");
+                        if self.current_index == idx {
+                            self.sync_remote_state();
+                        }
+                    }
+                    if next == 0 {
+                        self.timer_remaining_secs = None;
+                    } else {
+                        self.timer_remaining_secs = Some(next);
+                    }
+                }
+            }
+            // ================================================================
+            // Solid Background Controls
+            // ================================================================
+            Message::SetSolidBackground(color) => {
+                self.capture_engine.stop();
+                if let Some(ref vp) = self.video_player {
+                    vp.stop();
+                }
+                self.media_active = false;
+                self.solid_background = color;
+                self.is_blackout = false;
+            }
+            Message::CreatorBgRedChanged(r) => self.creator_bg_r = r,
+            Message::CreatorBgGreenChanged(g) => self.creator_bg_g = g,
+            Message::CreatorBgBlueChanged(b) => self.creator_bg_b = b,
+            Message::ApplyCustomSolidBackground => {
+                let color =
+                    Color::from_rgb8(self.creator_bg_r, self.creator_bg_g, self.creator_bg_b);
+                return self.handle_message(Message::SetSolidBackground(Some(color)));
+            }
+            // ================================================================
             // Database, Search & File Import
             // ================================================================
             Message::DatabaseReady(Ok(db)) => {
                 self.db = Some(db);
             }
-
             Message::DatabaseReady(Err(err)) => {
                 self.status_banner = Some(err);
             }
-
             Message::SearchQueryChanged(query) => {
                 self.search_query = query.clone();
                 if let Some(db) = self.db.clone() {
@@ -114,11 +322,9 @@ impl LuminaApp {
                     );
                 }
             }
-
             Message::SearchResultsReady(hits) => {
                 self.search_results = hits;
             }
-
             Message::AddSearchHitToService(hit) => {
                 let slide = hit.into_slide();
                 self.slides.push(slide);
@@ -127,7 +333,6 @@ impl LuminaApp {
                 self.is_text_cleared = false;
                 self.sync_remote_state();
             }
-
             Message::ImportContentClicked => {
                 let Some(db) = self.db.clone() else {
                     return Task::none();
@@ -136,8 +341,8 @@ impl LuminaApp {
                 return Task::perform(
                     async move {
                         let filter = FileFilter::new("Songs, Bibles & Sermons")
-                            .glob("*.xml")
-                            .glob("*.md")
+                            .glob(".xml")
+                            .glob(".md")
                             .glob("*.markdown");
                         let response = file_chooser::open::Dialog::new()
                             .title(
@@ -185,7 +390,6 @@ impl LuminaApp {
                     |res| cosmic::Action::App(Message::ImportCompleted(res)),
                 );
             }
-
             Message::ImportCompleted(Ok(msg)) => {
                 self.status_banner = Some(msg);
                 if !self.search_query.is_empty() {
@@ -193,11 +397,9 @@ impl LuminaApp {
                     return self.handle_message(Message::SearchQueryChanged(q));
                 }
             }
-
             Message::ImportCompleted(Err(err)) => {
                 self.status_banner = Some(err);
             }
-
             // ================================================================
             // Service Order Management & Live Slide Controls
             // ================================================================
@@ -209,17 +411,20 @@ impl LuminaApp {
                     self.sync_remote_state();
                 }
             }
-
             Message::RemoveSlide(idx) => {
-                if idx < self.slides.len() && self.slides.len() > 1 {
+                if idx < self.slides.len() {
                     self.slides.remove(idx);
-                    if self.current_index >= self.slides.len() {
+                    if self.timer_slide_index == Some(idx) {
+                        self.timer_slide_index = None;
+                    }
+                    if self.slides.is_empty() {
+                        self.current_index = 0;
+                    } else if self.current_index >= self.slides.len() {
                         self.current_index = self.slides.len() - 1;
                     }
                     self.sync_remote_state();
                 }
             }
-
             Message::MoveSlideUp(idx) => {
                 if idx > 0 && idx < self.slides.len() {
                     self.slides.swap(idx, idx - 1);
@@ -231,7 +436,6 @@ impl LuminaApp {
                     self.sync_remote_state();
                 }
             }
-
             Message::MoveSlideDown(idx) => {
                 if idx + 1 < self.slides.len() {
                     self.slides.swap(idx, idx + 1);
@@ -319,6 +523,7 @@ impl LuminaApp {
                     vp.stop();
                 }
                 self.media_active = false;
+                self.solid_background = None;
             }
             // ================================================================
             // Persistent Configuration Updates
@@ -355,30 +560,86 @@ impl LuminaApp {
             // ================================================================
             // Global Presentation Keyboard Shortcuts
             // ================================================================
-            Message::KeyPressed(key) => match key.as_ref() {
-                Key::Named(Named::ArrowRight) => {
-                    return self.handle_message(Message::NextSlide);
+            Message::KeyPressed(key) => {
+                // Only trigger presentation shortcuts when operator window is focused
+                // (prevents Space/B/C from firing while typing inside Creator window)
+                if self.creator_window_id.is_some() {
+                    return Task::none();
                 }
-                Key::Character(c) if c == " " => {
-                    return self.handle_message(Message::NextSlide);
-                }
-                Key::Named(Named::ArrowLeft) => {
-                    return self.handle_message(Message::PreviousSlide);
-                }
-                Key::Character("b") | Key::Character("B") => {
-                    return self.handle_message(Message::ToggleBlackout);
-                }
-                Key::Character("c") | Key::Character("C") => {
-                    return self.handle_message(Message::ToggleClearText);
-                }
-                Key::Named(Named::Escape) => {
-                    if self.projector_window_id.is_some() {
-                        return self.handle_message(Message::ToggleProjectorWindow);
+                match key.as_ref() {
+                    Key::Named(Named::ArrowRight) => {
+                        return self.handle_message(Message::NextSlide);
                     }
+                    Key::Character(c) if c == " " => {
+                        return self.handle_message(Message::NextSlide);
+                    }
+                    Key::Named(Named::ArrowLeft) => {
+                        return self.handle_message(Message::PreviousSlide);
+                    }
+                    Key::Character("b") | Key::Character("B") => {
+                        return self.handle_message(Message::ToggleBlackout);
+                    }
+                    Key::Character("c") | Key::Character("C") => {
+                        return self.handle_message(Message::ToggleClearText);
+                    }
+                    Key::Named(Named::Escape) => {
+                        if self.projector_window_id.is_some() {
+                            return self.handle_message(Message::ToggleProjectorWindow);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
         }
         Task::none()
     }
+}
+/// Splits raw song text on --- dividers into (section_label, lyrics) pairs.
+fn parse_song_sections(raw: &str) -> Vec<(String, String)> {
+    let mut sections = Vec::new();
+    let mut verse_num = 1;
+    for block in raw.split("\n---") {
+        let trimmed = block.trim().trim_start_matches("---").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut lines = trimmed.lines();
+        if let Some(first_line) = lines.next() {
+            let first = first_line.trim();
+            if first.starts_with('[') && first.ends_with(']') && first.len() > 2 {
+                let label = first[1..first.len() - 1].trim().to_string();
+                let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+                if !body.is_empty() {
+                    sections.push((label, body));
+                }
+            } else {
+                sections.push((format!("Verse {verse_num}"), trimmed.to_string()));
+                verse_num += 1;
+            }
+        }
+    }
+    sections
+}
+/// Splits raw sermon outline text on --- dividers into (heading, body) pairs.
+fn parse_sermon_blocks(default_title: &str, raw: &str) -> Vec<(String, String)> {
+    let mut slides = Vec::new();
+    for block in raw.split("\n---") {
+        let trimmed = block.trim().trim_start_matches("---").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut lines = trimmed.lines();
+        let heading = lines
+            .next()
+            .map(|l| l.trim().trim_start_matches('#').trim().to_string())
+            .filter(|l| !l.is_empty())
+            .unwrap_or_else(|| default_title.to_string());
+        let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+        if body.is_empty() {
+            slides.push((default_title.to_string(), heading));
+        } else {
+            slides.push((heading, body));
+        }
+    }
+    slides
 }

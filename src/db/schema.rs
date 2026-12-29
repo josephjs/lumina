@@ -333,6 +333,7 @@ impl LuminaDb {
         results.extend(bible_hits.into_iter().map(SearchHit::Scripture));
         Ok(results)
     }
+
     async fn lookup_scripture_ref(
         &self,
         book_prefix: &str,
@@ -381,6 +382,103 @@ impl LuminaDb {
             .fetch_all(&self.pool)
             .await
         }
+    }
+
+    // add the function to create
+    /// Saves a manually created song into SQLite (and FTS5 index) and returns its slides.
+    pub async fn create_song(
+        &self,
+        title: &str,
+        author: &str,
+        ccli: &str,
+        sections: &[(String, String)],
+    ) -> Result<Vec<SlideContent>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        let song_id: i64 = sqlx::query_scalar(
+            "INSERT INTO songs (title, author, ccli) VALUES (?1, ?2, ?3) RETURNING id",
+        )
+        .bind(title)
+        .bind(author)
+        .bind(ccli)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let mut created_slides = Vec::with_capacity(sections.len());
+        for (order, (label, lyrics)) in sections.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO song_slides (song_id, section_label, slide_order, lyrics)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(song_id)
+            .bind(label)
+            .bind(order as i64)
+            .bind(lyrics)
+            .execute(&mut *tx)
+            .await?;
+
+            let footer = if ccli.is_empty() {
+                format!("{title} • {label}")
+            } else {
+                format!("{title} ({label}) • CCLI #{ccli}")
+            };
+
+            created_slides.push(SlideContent {
+                title: format!("{title} - {label}"),
+                body: lyrics.clone(),
+                footer,
+            });
+        }
+
+        tx.commit().await?;
+        Ok(created_slides)
+    }
+
+    /// Saves a manually created preaching outline into SQLite (and FTS5 index) and returns its slides.
+    pub async fn create_sermon(
+        &self,
+        sermon_title: &str,
+        speaker: &str,
+        slides: &[(String, String)],
+    ) -> Result<Vec<SlideContent>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        let sermon_id: i64 = sqlx::query_scalar(
+            "INSERT INTO sermons (title, speaker, preached_date) VALUES (?1, ?2, '') RETURNING id",
+        )
+        .bind(sermon_title)
+        .bind(speaker)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let mut created_slides = Vec::with_capacity(slides.len());
+        for (order, (heading, body)) in slides.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO preaching_slides (sermon_id, slide_order, heading, body)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(sermon_id)
+            .bind(order as i64)
+            .bind(heading)
+            .bind(body)
+            .execute(&mut *tx)
+            .await?;
+
+            let footer = if speaker.is_empty() {
+                sermon_title.to_string()
+            } else {
+                format!("{sermon_title} • {speaker}")
+            };
+
+            created_slides.push(SlideContent {
+                title: heading.clone(),
+                body: body.clone(),
+                footer,
+            });
+        }
+
+        tx.commit().await?;
+        Ok(created_slides)
     }
 }
 /// Converts raw user text into a safe FTS5 prefix expression so special characters

@@ -1,7 +1,7 @@
 mod message;
 mod update;
 
-pub use message::{LibraryFilter, Message, SlideContent, TopMode};
+pub use message::{CreatorTab, LibraryFilter, Message, SlideContent, TopMode};
 
 use crate::config::{CONFIG_VERSION, LuminaConfig};
 use crate::db::{LuminaDb, SearchHit};
@@ -15,10 +15,10 @@ use cosmic::cosmic_config::{self, Config};
 use cosmic::iced::futures::SinkExt;
 use cosmic::iced::keyboard::{self};
 use cosmic::iced::window::{self, Id as WindowId};
-use cosmic::iced::{Event, Subscription};
+use cosmic::iced::{Color, Event, Subscription};
 use cosmic::widget::{self, qr_code};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -26,11 +26,35 @@ pub struct LuminaApp {
     pub(crate) core: Core,
     pub(crate) operator_window_id: Option<WindowId>,
     pub(crate) projector_window_id: Option<WindowId>,
+    pub(crate) creator_window_id: Option<WindowId>,
     pub(crate) did_initial_maximize: bool,
 
     // UI Mode & Drawer State
     pub(crate) top_mode: TopMode,
     pub(crate) library_filter: LibraryFilter,
+
+    // Content Creator Window State
+    pub(crate) creator_tab: CreatorTab,
+    pub(crate) creator_song_title: String,
+    pub(crate) creator_song_author: String,
+    pub(crate) creator_song_ccli: String,
+    pub(crate) creator_song_lyrics: String,
+    pub(crate) creator_sermon_title: String,
+    pub(crate) creator_sermon_speaker: String,
+    pub(crate) creator_sermon_body: String,
+
+    // Countdown Timer State
+    pub(crate) creator_timer_label: String,
+    pub(crate) creator_timer_minutes: String,
+    pub(crate) creator_timer_seconds: String,
+    pub(crate) timer_remaining_secs: Option<u64>,
+    pub(crate) timer_slide_index: Option<usize>,
+
+    // Custom Solid Background State
+    pub(crate) solid_background: Option<Color>,
+    pub(crate) creator_bg_r: u8,
+    pub(crate) creator_bg_g: u8,
+    pub(crate) creator_bg_b: u8,
 
     // Persistent Configuration
     pub(crate) config_handler: Option<Config>,
@@ -75,7 +99,7 @@ impl cosmic::Application for LuminaApp {
         &mut self.core
     }
 
-    fn header_start(&self) -> Vec<Element<'_, self::Message>> {
+    fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
         vec![cosmic::widget::text::title4("Lumina").into()]
     }
 
@@ -92,20 +116,6 @@ impl cosmic::Application for LuminaApp {
         let capture_engine = ScreenCaptureEngine::new();
         let capture_sources = ScreenCaptureEngine::list_sources();
 
-        let sample_slides = vec![
-            SlideContent::default(),
-            SlideContent {
-                title: "John 3:16".into(),
-                body: "For God so loved the world, that he gave his only Son,\nthat whoever believes in him should not perish\nbut have eternal life.".into(),
-                footer: format!("John 3:16 • {}", config.default_bible_translation),
-            },
-            SlideContent {
-                title: "Amazing Grace (Verse 1)".into(),
-                body: "Amazing grace! How sweet the sound\nThat saved a wretch like me!\nI once was lost, but now am found;\nWas blind, but now I see.".into(),
-                footer: "Public Domain".into(),
-            },
-        ];
-
         let db_task = Task::perform(
             async move {
                 let data_dir = dirs::data_local_dir()
@@ -121,20 +131,38 @@ impl cosmic::Application for LuminaApp {
             |res| cosmic::Action::App(Message::DatabaseReady(res)),
         );
 
-        let mut app = Self {
+        let app = Self {
             core,
             operator_window_id,
             projector_window_id: None,
+            creator_window_id: None,
             did_initial_maximize: false,
             top_mode: TopMode::Show,
             library_filter: LibraryFilter::All,
+            creator_tab: CreatorTab::Song,
+            creator_song_title: String::new(),
+            creator_song_author: String::new(),
+            creator_song_ccli: String::new(),
+            creator_song_lyrics: String::new(),
+            creator_sermon_title: String::new(),
+            creator_sermon_speaker: String::new(),
+            creator_sermon_body: String::new(),
+            creator_timer_label: "Service Starts In".into(),
+            creator_timer_minutes: "5".into(),
+            creator_timer_seconds: "00".into(),
+            timer_remaining_secs: None,
+            timer_slide_index: None,
+            solid_background: None,
+            creator_bg_r: 18,
+            creator_bg_g: 32,
+            creator_bg_b: 72,
             config_handler,
             config,
             db: None,
             search_query: String::new(),
             search_results: Vec::new(),
             status_banner: None,
-            slides: sample_slides,
+            slides: Vec::new(),
             current_index: 0,
             is_blackout: false,
             is_text_cleared: false,
@@ -147,12 +175,6 @@ impl cosmic::Application for LuminaApp {
             qr_data,
         };
 
-        let title_task = if let Some(id) = operator_window_id {
-            cosmic::command::set_title(id, "Lumina".to_string())
-        } else {
-            Task::none()
-        };
-
         let maximize_task = if let Some(id) = operator_window_id {
             cosmic::command::maximize(id, true)
         } else {
@@ -160,7 +182,7 @@ impl cosmic::Application for LuminaApp {
         };
 
         app.sync_remote_state();
-        (app, Task::batch([db_task, title_task, maximize_task]))
+        (app, Task::batch([db_task, maximize_task]))
     }
 
     fn update(&mut self, message: Self::Message) -> Task<Self::Message> {
@@ -173,14 +195,22 @@ impl cosmic::Application for LuminaApp {
 
     fn view_window(&self, id: WindowId) -> Element<'_, Self::Message> {
         if Some(id) == self.projector_window_id {
-            let active_slide = &self.slides[self.current_index];
+            static EMPTY_SLIDE: OnceLock<SlideContent> = OnceLock::new();
+            let active_slide = self
+                .slides
+                .get(self.current_index)
+                .unwrap_or_else(|| EMPTY_SLIDE.get_or_init(SlideContent::default));
+
             projector::view(
                 active_slide,
                 self.current_background_frame(),
+                self.solid_background,
                 &self.config,
                 self.is_blackout,
                 self.is_text_cleared,
             )
+        } else if Some(id) == self.creator_window_id {
+            self.view_creator_window()
         } else {
             self.view_operator()
         }
@@ -199,6 +229,12 @@ impl cosmic::Application for LuminaApp {
 
         let media_tick = if self.media_active {
             cosmic::iced::time::every(Duration::from_millis(16)).map(|_| Message::MediaFrameTick)
+        } else {
+            Subscription::none()
+        };
+
+        let timer_tick = if self.timer_remaining_secs.is_some() {
+            cosmic::iced::time::every(Duration::from_secs(1)).map(|_| Message::TimerTick)
         } else {
             Subscription::none()
         };
@@ -240,28 +276,29 @@ impl cosmic::Application for LuminaApp {
             CONFIG_VERSION,
         )
         .map(|update| Message::ConfigUpdated(update.config));
-
         Subscription::batch([
             window_events,
             window_open_events,
             key_events,
             media_tick,
+            timer_tick,
             remote_sub,
             config_sub,
         ])
     }
 }
-
 impl LuminaApp {
     pub(crate) fn current_background_frame(&self) -> Option<widget::image::Handle> {
         self.capture_engine
             .current_frame()
             .or_else(|| self.video_player.as_ref().and_then(|vp| vp.current_frame()))
     }
-
     pub(crate) fn sync_remote_state(&self) {
-        let fallback = SlideContent::default();
-        let slide = self.slides.get(self.current_index).unwrap_or(&fallback);
+        static EMPTY_SLIDE: OnceLock<SlideContent> = OnceLock::new();
+        let slide = self
+            .slides
+            .get(self.current_index)
+            .unwrap_or_else(|| EMPTY_SLIDE.get_or_init(SlideContent::default));
         self.remote_server.broadcast_state(&RemoteStateSnapshot {
             slide_title: slide.title.clone(),
             slide_body: slide.body.clone(),

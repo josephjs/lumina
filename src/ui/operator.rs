@@ -4,12 +4,16 @@ use crate::media::CaptureSource;
 use crate::ui::projector;
 
 use cosmic::iced::border::Radius;
-use cosmic::iced::{Alignment, Background, Border, Color, Length};
+use cosmic::iced::{Alignment, Background, Border, Color, ContentFit, Length};
 use cosmic::widget::{
-    self, Space, button, column, container, mouse_area, qr_code, row, slider, text, text_input,
-    toggler,
+    self, Space, button, column, container, image, mouse_area, qr_code, row, slider, text,
+    text_input, toggler,
 };
 use cosmic::{Element, Theme};
+
+use crate::config::LuminaConfig;
+use cosmic::iced::alignment::{Horizontal, Vertical};
+use cosmic::iced::widget::stack;
 
 impl LuminaApp {
     pub(crate) fn view_operator(&self) -> Element<'_, Message> {
@@ -32,6 +36,12 @@ impl LuminaApp {
     // ========================================================================
     fn view_top_bar(&self) -> Element<'_, Message> {
         let projector_active = self.projector_window_id.is_some();
+
+        let create_btn = if self.creator_window_id.is_some() {
+            button::destructive("Close Creator").on_press(Message::ToggleCreatorWindow)
+        } else {
+            button::suggested("+ Create Content").on_press(Message::ToggleCreatorWindow)
+        };
 
         let show_tab = if self.top_mode == TopMode::Show {
             button::suggested("Show").on_press(Message::SetTopMode(TopMode::Show))
@@ -66,11 +76,12 @@ impl LuminaApp {
             button::suggested("Output: OFF").on_press(Message::ToggleProjectorWindow)
         };
 
-        let mut bar = row::with_capacity(8)
+        let mut bar = row::with_capacity(9)
             .spacing(8)
             .align_y(Alignment::Center)
             .push(show_tab)
             .push(settings_tab)
+            .push(create_btn)
             .push(import_btn);
 
         if let Some(ref banner) = self.status_banner {
@@ -190,6 +201,28 @@ impl LuminaApp {
             grid_rows = grid_rows.push(row_items);
         }
 
+        if self.slides.is_empty() {
+            return container(
+                column::with_capacity(3)
+                    .spacing(12)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .push(Space::new().height(Length::Fill))
+                    .push(text::heading("Your Service Deck is Empty"))
+                    .push(
+                        button::suggested("+ Create Song, Preaching, Timer, or Background")
+                            .on_press(Message::ToggleCreatorWindow),
+                    )
+                    .push(Space::new().height(Length::Fill)),
+            )
+            .width(Length::FillPortion(5))
+            .height(Length::Fill)
+            .padding(10)
+            .class(cosmic::theme::Container::Card)
+            .into();
+        }
+
         container(
             column::with_capacity(2)
                 .spacing(8)
@@ -277,17 +310,7 @@ impl LuminaApp {
     // Right Sidebar: 16:9 Live Output Preview + FreeShow Clear Layer Strip
     // ------------------------------------------------------------------------
     fn view_output_sidebar(&self) -> Element<'_, Message> {
-        let active_slide = &self.slides[self.current_index];
         let projector_active = self.projector_window_id.is_some();
-        let live_preview = container(projector::view(
-            active_slide,
-            self.current_background_frame(),
-            &self.config,
-            self.is_blackout,
-            self.is_text_cleared,
-        ))
-        .width(Length::Fill)
-        .height(Length::Fixed(185.0));
         // FreeShow-style compact clear strip right below the live monitor
         let clear_strip = row::with_capacity(3)
             .spacing(4)
@@ -352,6 +375,24 @@ impl LuminaApp {
                     .on_press(Message::StartScreenCapture(first_source.clone())),
             );
         }
+
+        static EMPTY_SLIDE: std::sync::OnceLock<SlideContent> = std::sync::OnceLock::new();
+        let active_slide = self
+            .slides
+            .get(self.current_index)
+            .unwrap_or_else(|| EMPTY_SLIDE.get_or_init(SlideContent::default));
+
+        let live_preview = container(projector::view(
+            active_slide,
+            self.current_background_frame(),
+            self.solid_background,
+            &self.config,
+            self.is_blackout,
+            self.is_text_cleared,
+        ))
+        .width(Length::Fill)
+        .height(Length::Fixed(185.0));
+
         container(
             column::with_capacity(5)
                 .spacing(10)

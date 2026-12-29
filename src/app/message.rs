@@ -1,9 +1,9 @@
 use crate::config::LuminaConfig;
 use crate::db::{LuminaDb, SearchHit};
 use crate::media::CaptureSource;
-use cosmic::iced::Size;
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::window::Id as WindowId;
+use cosmic::iced::{Color, Size};
 use std::path::PathBuf;
 
 /// Top navigation modes inspired by FreeShow's mode bar.
@@ -23,6 +23,16 @@ pub enum LibraryFilter {
     Sermons,
 }
 
+/// Tabs inside the dedicated Content Creator window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CreatorTab {
+    #[default]
+    Song,
+    Preaching,
+    Timer,
+    Background,
+}
+
 /// Represents the active content sent to the projector output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlideContent {
@@ -34,9 +44,9 @@ pub struct SlideContent {
 impl Default for SlideContent {
     fn default() -> Self {
         Self {
-            title: "Welcome to Lumina".into(),
-            body: "Search for a song, scripture, or preaching slide to begin.".into(),
-            footer: "Lumina v0.1.0".into(),
+            title: "No Slide Selected".into(),
+            body: String::new(),
+            footer: String::new(),
         }
     }
 }
@@ -50,9 +60,39 @@ pub enum Message {
     // Multi-Window Lifecycle
     ToggleProjectorWindow,
     ProjectorWindowOpened(WindowId),
+    ToggleCreatorWindow,
+    CreatorWindowOpened(WindowId),
     WindowClosed(WindowId),
     WindowOpened(WindowId),
     MonitorSizeFetched(WindowId, Option<Size>),
+
+    // Content Creator Window Inputs & Actions
+    SetCreatorTab(CreatorTab),
+    CreatorSongTitleChanged(String),
+    CreatorSongAuthorChanged(String),
+    CreatorSongCcliChanged(String),
+    CreatorSongLyricsChanged(String),
+    SaveCreatedSong,
+    CreatorSermonTitleChanged(String),
+    CreatorSermonSpeakerChanged(String),
+    CreatorSermonBodyChanged(String),
+    SaveCreatedSermon,
+    ContentCreated(Result<(String, Vec<SlideContent>), String>),
+
+    // Countdown Timer Controls
+    CreatorTimerLabelChanged(String),
+    CreatorTimerMinutesChanged(String),
+    CreatorTimerSecondsChanged(String),
+    StartCountdownTimer,
+    StopCountdownTimer,
+    TimerTick,
+
+    // Solid Background Creator Controls
+    SetSolidBackground(Option<Color>),
+    CreatorBgRedChanged(u8),
+    CreatorBgGreenChanged(u8),
+    CreatorBgBlueChanged(u8),
+    ApplyCustomSolidBackground,
 
     // Database & Search
     DatabaseReady(Result<LuminaDb, String>),
