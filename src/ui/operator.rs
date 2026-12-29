@@ -433,16 +433,27 @@ impl LuminaApp {
             );
 
         // Stage Background & Capture Deck
+        let pause_label = if self.is_video_paused {
+            "Resume Video"
+        } else {
+            "Pause Video"
+        };
+
         let mut media_section = column::with_capacity(3)
             .spacing(6)
             .push(text::caption("Stage Background & Capture"))
             .push(
-                row::with_capacity(2)
+                row::with_capacity(3)
                     .spacing(6)
                     .push(
                         button::standard("Load Video")
                             .width(Length::FillPortion(1))
                             .on_press(Message::OpenVideoBackgroundClicked),
+                    )
+                    .push(
+                        button::standard(pause_label)
+                            .width(Length::FillPortion(1))
+                            .on_press(Message::TogglePauseVideo),
                     )
                     .push(
                         button::standard("Refresh Screens")

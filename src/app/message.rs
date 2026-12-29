@@ -169,6 +169,7 @@ pub enum Message {
     StopBackgroundMedia,
     RefreshCaptureSources,
     StartScreenCapture(CaptureSource),
+    TogglePauseVideo,
 
     // Config & Settings
     ConfigUpdated(LuminaConfig),

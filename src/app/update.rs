@@ -711,7 +711,7 @@ impl LuminaApp {
                     }
                 }
             }
-            Message::VideoSelected(None) => {}
+            Message::VideoSelected(None) => self.is_video_paused = false,
             Message::RefreshCaptureSources => {
                 self.capture_sources = ScreenCaptureEngine::list_sources();
             }
@@ -728,9 +728,23 @@ impl LuminaApp {
                 if let Some(ref vp) = self.video_player {
                     vp.stop();
                 }
+                self.is_video_paused = false;
                 self.media_active = false;
                 self.solid_background = None;
             }
+
+            Message::TogglePauseVideo => {
+                if let Some(ref vp) = self.video_player {
+                    if self.is_video_paused {
+                        vp.resume();
+                        self.is_video_paused = false;
+                    } else {
+                        vp.pause();
+                        self.is_video_paused = true;
+                    }
+                }
+            }
+
             // ================================================================
             // Persistent Configuration Updates
             // ================================================================

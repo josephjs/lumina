@@ -82,6 +82,7 @@ pub struct LuminaApp {
     pub(crate) capture_engine: ScreenCaptureEngine,
     pub(crate) capture_sources: Vec<CaptureSource>,
     pub(crate) media_active: bool,
+    pub(crate) is_video_paused: bool,
 
     // Mobile Stage Remote
     pub(crate) remote_server: RemoteServer,
@@ -187,6 +188,7 @@ impl cosmic::Application for LuminaApp {
             remote_server,
             remote_rx,
             qr_data,
+            is_video_paused: false,
         };
 
         let maximize_task = if let Some(id) = operator_window_id {

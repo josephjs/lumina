@@ -5,8 +5,8 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use std::path::Path;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
 
@@ -140,7 +140,7 @@ impl VideoPlayer {
         self.latest_frame.lock().ok().and_then(|g| g.clone())
     }
 
-    pub fn frame_tick_interval() -> Duration {
-        Duration::from_millis(16) // ~60 FPS UI refresh poll
+    pub fn resume(&self) {
+        let _ = self.pipeline.set_state(gstreamer::State::Playing);
     }
 }
