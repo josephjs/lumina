@@ -115,7 +115,7 @@ impl LuminaApp {
             }
 
             // ================================================================
-            // Content Creator Window Inputs & Actions
+            // Presentation-Style Song Creator Actions
             // ================================================================
             Message::SetCreatorTab(tab) => {
                 self.creator_tab = tab;
@@ -124,7 +124,89 @@ impl LuminaApp {
             Message::CreatorSongTitleChanged(val) => self.creator_song_title = val,
             Message::CreatorSongAuthorChanged(val) => self.creator_song_author = val,
             Message::CreatorSongCcliChanged(val) => self.creator_song_ccli = val,
-            Message::CreatorSongLyricsChanged(val) => self.creator_song_lyrics = val,
+
+            Message::SelectSongDraftSlide(idx) => {
+                if idx < self.creator_song_slides.len() {
+                    self.creator_song_active_idx = idx;
+                }
+            }
+
+            Message::AddSongDraftSlide(preset) => {
+                let label = if preset == "Verse" {
+                    let verse_count = self
+                        .creator_song_slides
+                        .iter()
+                        .filter(|s| s.label.to_lowercase().starts_with("verse"))
+                        .count();
+                    format!("Verse {}", verse_count + 1)
+                } else {
+                    preset
+                };
+                self.creator_song_slides
+                    .push(super::SongDraftSlide::new(label, ""));
+                self.creator_song_active_idx = self.creator_song_slides.len() - 1;
+            }
+
+            Message::DuplicateSongDraftSlide(idx) => {
+                if let Some(existing) = self.creator_song_slides.get(idx) {
+                    let cloned = super::SongDraftSlide::new(
+                        format!("{} (Copy)", existing.label),
+                        &existing.content.text(),
+                    );
+                    let insert_at = idx + 1;
+                    self.creator_song_slides.insert(insert_at, cloned);
+                    self.creator_song_active_idx = insert_at;
+                }
+            }
+
+            Message::RemoveSongDraftSlide(idx) => {
+                if idx < self.creator_song_slides.len() && self.creator_song_slides.len() > 1 {
+                    self.creator_song_slides.remove(idx);
+                    if self.creator_song_active_idx >= self.creator_song_slides.len() {
+                        self.creator_song_active_idx = self.creator_song_slides.len() - 1;
+                    }
+                }
+            }
+
+            Message::MoveSongDraftSlideUp(idx) => {
+                if idx > 0 && idx < self.creator_song_slides.len() {
+                    self.creator_song_slides.swap(idx, idx - 1);
+                    if self.creator_song_active_idx == idx {
+                        self.creator_song_active_idx -= 1;
+                    } else if self.creator_song_active_idx == idx - 1 {
+                        self.creator_song_active_idx += 1;
+                    }
+                }
+            }
+
+            Message::MoveSongDraftSlideDown(idx) => {
+                if idx + 1 < self.creator_song_slides.len() {
+                    self.creator_song_slides.swap(idx, idx + 1);
+                    if self.creator_song_active_idx == idx {
+                        self.creator_song_active_idx += 1;
+                    } else if self.creator_song_active_idx == idx + 1 {
+                        self.creator_song_active_idx -= 1;
+                    }
+                }
+            }
+
+            Message::SongDraftLabelChanged(new_label) => {
+                if let Some(slide) = self
+                    .creator_song_slides
+                    .get_mut(self.creator_song_active_idx)
+                {
+                    slide.label = new_label;
+                }
+            }
+
+            Message::SongDraftEditorAction(action) => {
+                if let Some(slide) = self
+                    .creator_song_slides
+                    .get_mut(self.creator_song_active_idx)
+                {
+                    slide.content.perform(action);
+                }
+            }
 
             Message::SaveCreatedSong => {
                 let Some(db) = self.db.clone() else {
@@ -134,35 +216,138 @@ impl LuminaApp {
                 let title = self.creator_song_title.trim().to_string();
                 let author = self.creator_song_author.trim().to_string();
                 let ccli = self.creator_song_ccli.trim().to_string();
-                let raw_lyrics = self.creator_song_lyrics.trim().to_string();
 
-                if title.is_empty() || raw_lyrics.is_empty() {
-                    self.status_banner = Some("Song title and lyrics are required".into());
+                let sections: Vec<(String, String)> = self
+                    .creator_song_slides
+                    .iter()
+                    .filter_map(|s| {
+                        let body = s.content.text().trim().to_string();
+                        if body.is_empty() {
+                            None
+                        } else {
+                            let label = if s.label.trim().is_empty() {
+                                "Slide".to_string()
+                            } else {
+                                s.label.trim().to_string()
+                            };
+                            Some((label, body))
+                        }
+                    })
+                    .collect();
+
+                if title.is_empty() || sections.is_empty() {
+                    self.status_banner =
+                        Some("Enter a song title and lyrics on at least one slide".into());
                     return Task::none();
                 }
 
-                let sections = parse_song_sections(&raw_lyrics);
                 self.creator_song_title.clear();
                 self.creator_song_author.clear();
                 self.creator_song_ccli.clear();
-                self.creator_song_lyrics.clear();
+                self.creator_song_slides = vec![super::SongDraftSlide::new("Verse 1", "")];
+                self.creator_song_active_idx = 0;
 
                 return Task::perform(
                     async move {
-                        let slides = db
-                            .create_song(&title, &author, &ccli, &sections)
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                let slides = db
+                                    .create_song(&title, &author, &ccli, &sections)
+                                    .await
+                                    .map_err(|e| format!("Failed to save song: {e}"))?;
+                                Ok((format!("Created song '{title}'"), slides))
+                            })
                             .await
-                            .map_err(|e| format!("Failed to save song: {e}"))?;
-                        Ok((format!("Created song '{title}'"), slides))
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
                     },
                     |res| cosmic::Action::App(Message::ContentCreated(res)),
                 );
             }
 
+            // ================================================================
+            // Presentation-Style Preaching Creator Actions
+            // ================================================================
             Message::CreatorSermonTitleChanged(val) => self.creator_sermon_title = val,
             Message::CreatorSermonSpeakerChanged(val) => self.creator_sermon_speaker = val,
-            Message::CreatorSermonBodyChanged(val) => self.creator_sermon_body = val,
 
+            Message::SelectSermonDraftSlide(idx) => {
+                if idx < self.creator_sermon_slides.len() {
+                    self.creator_sermon_active_idx = idx;
+                }
+            }
+
+            Message::AddSermonDraftSlide => {
+                let next_num = self.creator_sermon_slides.len() + 1;
+                self.creator_sermon_slides
+                    .push(super::SermonDraftSlide::new(
+                        format!("Point {next_num}"),
+                        "",
+                    ));
+                self.creator_sermon_active_idx = self.creator_sermon_slides.len() - 1;
+            }
+
+            Message::DuplicateSermonDraftSlide(idx) => {
+                if let Some(existing) = self.creator_sermon_slides.get(idx) {
+                    let cloned = super::SermonDraftSlide::new(
+                        format!("{} (Copy)", existing.heading),
+                        &existing.content.text(),
+                    );
+                    let insert_at = idx + 1;
+                    self.creator_sermon_slides.insert(insert_at, cloned);
+                    self.creator_sermon_active_idx = insert_at;
+                }
+            }
+
+            Message::RemoveSermonDraftSlide(idx) => {
+                if idx < self.creator_sermon_slides.len() && self.creator_sermon_slides.len() > 1 {
+                    self.creator_sermon_slides.remove(idx);
+                    if self.creator_sermon_active_idx >= self.creator_sermon_slides.len() {
+                        self.creator_sermon_active_idx = self.creator_sermon_slides.len() - 1;
+                    }
+                }
+            }
+
+            Message::MoveSermonDraftSlideUp(idx) => {
+                if idx > 0 && idx < self.creator_sermon_slides.len() {
+                    self.creator_sermon_slides.swap(idx, idx - 1);
+                    if self.creator_sermon_active_idx == idx {
+                        self.creator_sermon_active_idx -= 1;
+                    } else if self.creator_sermon_active_idx == idx - 1 {
+                        self.creator_sermon_active_idx += 1;
+                    }
+                }
+            }
+
+            Message::MoveSermonDraftSlideDown(idx) => {
+                if idx + 1 < self.creator_sermon_slides.len() {
+                    self.creator_sermon_slides.swap(idx, idx + 1);
+                    if self.creator_sermon_active_idx == idx {
+                        self.creator_sermon_active_idx += 1;
+                    } else if self.creator_sermon_active_idx == idx + 1 {
+                        self.creator_sermon_active_idx -= 1;
+                    }
+                }
+            }
+
+            Message::SermonDraftHeadingChanged(new_heading) => {
+                if let Some(slide) = self
+                    .creator_sermon_slides
+                    .get_mut(self.creator_sermon_active_idx)
+                {
+                    slide.heading = new_heading;
+                }
+            }
+
+            Message::SermonDraftEditorAction(action) => {
+                if let Some(slide) = self
+                    .creator_sermon_slides
+                    .get_mut(self.creator_sermon_active_idx)
+                {
+                    slide.content.perform(action);
+                }
+            }
             Message::SaveCreatedSermon => {
                 let Some(db) = self.db.clone() else {
                     self.status_banner = Some("Database not ready yet".into());
@@ -170,25 +355,46 @@ impl LuminaApp {
                 };
                 let title = self.creator_sermon_title.trim().to_string();
                 let speaker = self.creator_sermon_speaker.trim().to_string();
-                let raw_body = self.creator_sermon_body.trim().to_string();
-
-                if title.is_empty() || raw_body.is_empty() {
-                    self.status_banner = Some("Sermon title and content are required".into());
+                let slides: Vec<(String, String)> = self
+                    .creator_sermon_slides
+                    .iter()
+                    .filter_map(|s| {
+                        let body = s.content.text().trim().to_string();
+                        if body.is_empty() {
+                            None
+                        } else {
+                            let heading = if s.heading.trim().is_empty() {
+                                title.clone()
+                            } else {
+                                s.heading.trim().to_string()
+                            };
+                            Some((heading, body))
+                        }
+                    })
+                    .collect();
+                if title.is_empty() || slides.is_empty() {
+                    self.status_banner =
+                        Some("Enter a sermon title and text on at least one slide".into());
                     return Task::none();
                 }
-
-                let slides = parse_sermon_blocks(&title, &raw_body);
                 self.creator_sermon_title.clear();
                 self.creator_sermon_speaker.clear();
-                self.creator_sermon_body.clear();
-
+                self.creator_sermon_slides = vec![super::SermonDraftSlide::new("Point 1", "")];
+                self.creator_sermon_active_idx = 0;
                 return Task::perform(
                     async move {
-                        let created = db
-                            .create_sermon(&title, &speaker, &slides)
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                let created = db
+                                    .create_sermon(&title, &speaker, &slides)
+                                    .await
+                                    .map_err(|e| format!("Failed to save sermon: {e}"))?;
+                                Ok((format!("Created sermon '{title}'"), created))
+                            })
                             .await
-                            .map_err(|e| format!("Failed to save sermon: {e}"))?;
-                        Ok((format!("Created sermon '{title}'"), created))
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
                     },
                     |res| cosmic::Action::App(Message::ContentCreated(res)),
                 );

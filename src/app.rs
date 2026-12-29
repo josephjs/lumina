@@ -1,7 +1,9 @@
 mod message;
 mod update;
 
-pub use message::{CreatorTab, LibraryFilter, Message, SlideContent, TopMode};
+pub use message::{
+    CreatorTab, LibraryFilter, Message, SermonDraftSlide, SlideContent, SongDraftSlide, TopMode,
+};
 
 use crate::config::{CONFIG_VERSION, LuminaConfig};
 use crate::db::{LuminaDb, SearchHit};
@@ -33,15 +35,18 @@ pub struct LuminaApp {
     pub(crate) top_mode: TopMode,
     pub(crate) library_filter: LibraryFilter,
 
-    // Content Creator Window State
+    // Presentation-Style Content Creator State
     pub(crate) creator_tab: CreatorTab,
     pub(crate) creator_song_title: String,
     pub(crate) creator_song_author: String,
     pub(crate) creator_song_ccli: String,
-    pub(crate) creator_song_lyrics: String,
+    pub(crate) creator_song_slides: Vec<SongDraftSlide>,
+    pub(crate) creator_song_active_idx: usize,
+
     pub(crate) creator_sermon_title: String,
     pub(crate) creator_sermon_speaker: String,
-    pub(crate) creator_sermon_body: String,
+    pub(crate) creator_sermon_slides: Vec<SermonDraftSlide>,
+    pub(crate) creator_sermon_active_idx: usize,
 
     // Countdown Timer State
     pub(crate) creator_timer_label: String,
@@ -150,10 +155,12 @@ impl cosmic::Application for LuminaApp {
             creator_song_title: String::new(),
             creator_song_author: String::new(),
             creator_song_ccli: String::new(),
-            creator_song_lyrics: String::new(),
+            creator_song_slides: vec![SongDraftSlide::new("Verse 1", "")],
+            creator_song_active_idx: 0,
             creator_sermon_title: String::new(),
             creator_sermon_speaker: String::new(),
-            creator_sermon_body: String::new(),
+            creator_sermon_slides: vec![SermonDraftSlide::new("Point 1", "")],
+            creator_sermon_active_idx: 0,
             creator_timer_label: "Service Starts In".into(),
             creator_timer_minutes: "5".into(),
             creator_timer_seconds: "00".into(),

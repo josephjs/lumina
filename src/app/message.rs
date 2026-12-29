@@ -4,6 +4,7 @@ use crate::media::CaptureSource;
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::window::Id as WindowId;
 use cosmic::iced::{Color, Size};
+use cosmic::widget::text_editor;
 use std::path::PathBuf;
 
 /// Top navigation modes inspired by FreeShow's mode bar.
@@ -31,6 +32,38 @@ pub enum CreatorTab {
     Preaching,
     Timer,
     Background,
+}
+
+/// A single slide inside the presentation-style Song Creator.
+#[derive(Debug)]
+pub struct SongDraftSlide {
+    pub label: String,
+    pub content: text_editor::Content,
+}
+
+impl SongDraftSlide {
+    pub fn new(label: impl Into<String>, initial_text: &str) -> Self {
+        Self {
+            label: label.into(),
+            content: text_editor::Content::with_text(initial_text),
+        }
+    }
+}
+
+/// A single slide inside the presentation-style Preaching Creator.
+#[derive(Debug)]
+pub struct SermonDraftSlide {
+    pub heading: String,
+    pub content: text_editor::Content,
+}
+
+impl SermonDraftSlide {
+    pub fn new(heading: impl Into<String>, initial_text: &str) -> Self {
+        Self {
+            heading: heading.into(),
+            content: text_editor::Content::with_text(initial_text),
+        }
+    }
 }
 
 /// Represents the active content sent to the projector output.
@@ -66,17 +99,34 @@ pub enum Message {
     WindowOpened(WindowId),
     MonitorSizeFetched(WindowId, Option<Size>),
 
-    // Content Creator Window Inputs & Actions
+    // Presentation-Style Song Creator Actions
     SetCreatorTab(CreatorTab),
     CreatorSongTitleChanged(String),
     CreatorSongAuthorChanged(String),
     CreatorSongCcliChanged(String),
-    CreatorSongLyricsChanged(String),
+    SelectSongDraftSlide(usize),
+    AddSongDraftSlide(String),
+    DuplicateSongDraftSlide(usize),
+    RemoveSongDraftSlide(usize),
+    MoveSongDraftSlideUp(usize),
+    MoveSongDraftSlideDown(usize),
+    SongDraftLabelChanged(String),
+    SongDraftEditorAction(text_editor::Action),
     SaveCreatedSong,
+
+    // Presentation-Style Preaching Creator Actions
     CreatorSermonTitleChanged(String),
     CreatorSermonSpeakerChanged(String),
-    CreatorSermonBodyChanged(String),
+    SelectSermonDraftSlide(usize),
+    AddSermonDraftSlide,
+    DuplicateSermonDraftSlide(usize),
+    RemoveSermonDraftSlide(usize),
+    MoveSermonDraftSlideUp(usize),
+    MoveSermonDraftSlideDown(usize),
+    SermonDraftHeadingChanged(String),
+    SermonDraftEditorAction(text_editor::Action),
     SaveCreatedSermon,
+
     ContentCreated(Result<(String, Vec<SlideContent>), String>),
 
     // Countdown Timer Controls
