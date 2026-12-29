@@ -22,7 +22,7 @@
 ┌────────────▼───┐  ┌────────▼───────┐  ┌───────▼──────┐  ┌─────▼─────────┐
 │ Search & Data  │  │ Media & Video  │  │Screen Capture│  │Remote Server  │
 │ (SQLite FTS5 / │  │ (GStreamer /   │  │ (xcap 0.11 / │  │ (axum WS +    │
-│  tantivy)      │  │  wgpu texture) │  │  ashpd)      │  │  QR pairing)  │
+│  tantivy)      │  │  wgpu texture) │  │  tokio)      │  │  QR pairing)  │
 └────────────────┘  └────────────────┘  └──────────────┘  └───────────────┘
 ```
 ## Project Structure
@@ -40,6 +40,7 @@ lumina/
     │   ├── operator.rs         # Main operator console (3-pane: Library, Live, Preview)
     │   ├── projector.rs        # Clean fullscreen output view for secondary display
     │   └── theme.rs            # Custom presentation text overlays & lower-thirds
+    |   └── creator.rs          # use to create records for presentation
     ├── db/                     # Instant full-text search & storage
     │   ├── mod.rs
     │   ├── schema.rs           # SQLite FTS5 tables (songs, preachings, bible_verses)
