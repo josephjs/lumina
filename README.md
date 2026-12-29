@@ -1,10 +1,9 @@
-Project Name: Lumina
-Version: 0.1.0 (using semantic versioning to indicate a polished, stable educational release) Target OS: Pop!_OS 26.04 LTS (Ubuntu 26.04 base, default GNOME/Wayland or X11) 
-GUI Framework: libcosmic, 
-Features: Screen Capture, Remote control of presentation, searchable songs, searchable preachings, bible integration, ease of use, video playback
+# Project Name: Lumina
+## Version: 0.1.0 (using semantic versioning to indicate a polished, stable educational release) Target OS: Pop!_OS 26.04 LTS (Ubuntu 26.04 base, default GNOME/Wayland or X11) GUI Framework: libcosmic, 
+## Features: Screen Capture, Remote control of presentation, searchable songs, searchable preachings, bible integration, ease of use, video playback
 
-Project Architecture
-
+## Project Architecture
+```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                       libcosmic Application Core                        │
 │  ┌─────────────────────────────────┐  ┌──────────────────────────────┐  │
@@ -23,9 +22,9 @@ Project Architecture
 │ (SQLite FTS5 / │  │ (GStreamer /   │  │ (xcap 0.11 / │  │ (axum WS +    │
 │  tantivy)      │  │  wgpu texture) │  │  ashpd)      │  │  QR pairing)  │
 └────────────────┘  └────────────────┘  └──────────────┘  └───────────────┘
-
-Project Structure
-
+```
+## Project Structure
+```
 lumina/
 ├── Cargo.toml                  # Rust 1.101.0 + libcosmic + media/search crates
 ├── i18n/                       # Fluent (.ftl) localization files for UI labels
@@ -50,3 +49,4 @@ lumina/
     └── remote/                 # Mobile phone/tablet remote control
         ├── mod.rs
         └── server.rs           # Embedded axum WebSocket server + PIN auth
+```
