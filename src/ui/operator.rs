@@ -1,19 +1,16 @@
 use crate::app::{LibraryFilter, LuminaApp, Message, SlideContent, TopMode};
+use crate::config::LuminaConfig;
 use crate::db::SearchHit;
 use crate::media::CaptureSource;
 use crate::ui::projector;
 
 use cosmic::iced::border::Radius;
-use cosmic::iced::{Alignment, Background, Border, Color, ContentFit, Length};
+use cosmic::iced::{Alignment, Background, Border, Color, Length};
 use cosmic::widget::{
-    self, Space, button, column, container, image, mouse_area, qr_code, row, slider, text,
+    self, Space, button, column, container, mouse_area, qr_code, responsive, row, slider, text,
     text_input, toggler,
 };
 use cosmic::{Element, Theme};
-
-use crate::config::LuminaConfig;
-use cosmic::iced::alignment::{Horizontal, Vertical};
-use cosmic::iced::widget::stack;
 
 impl LuminaApp {
     pub(crate) fn view_operator(&self) -> Element<'_, Message> {
@@ -306,14 +303,119 @@ impl LuminaApp {
             )));
         mouse_area(card).on_press(Message::SelectSlide(idx)).into()
     }
+
     // ------------------------------------------------------------------------
-    // Right Sidebar: 16:9 Live Output Preview + FreeShow Clear Layer Strip
+    // Right Sidebar: True 16:9 Scaled Broadcast Output Monitor + Stage Controls
     // ------------------------------------------------------------------------
     fn view_output_sidebar(&self) -> Element<'_, Message> {
+        static EMPTY_SLIDE: std::sync::OnceLock<SlideContent> = std::sync::OnceLock::new();
+        let active_slide = self
+            .slides
+            .get(self.current_index)
+            .unwrap_or_else(|| EMPTY_SLIDE.get_or_init(SlideContent::default));
         let projector_active = self.projector_window_id.is_some();
-        // FreeShow-style compact clear strip right below the live monitor
+
+        // Live status pill in the monitor header
+        let status_pill = container(text::caption(if projector_active {
+            "● ON AIR"
+        } else {
+            "○ STANDBY"
+        }))
+        .padding([3, 8])
+        .class(cosmic::theme::Container::Custom(Box::new(
+            move |_theme: &Theme| container::Style {
+                background: Some(Background::Color(if projector_active {
+                    Color::from_rgb(0.78, 0.14, 0.22)
+                } else {
+                    Color::from_rgba(1.0, 1.0, 1.0, 0.10)
+                })),
+                text_color: Some(Color::WHITE),
+                border: Border {
+                    radius: Radius::from(4.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )));
+
+        let header = row::with_capacity(3)
+            .align_y(Alignment::Center)
+            .push(text::heading("Output Monitor"))
+            .push(Space::new().width(Length::Fill))
+            .push(status_pill);
+
+        // Responsive 16:9 broadcast monitor that scales projector typography proportionally
+        // so multi-line lyrics and sermon points always fit cleanly without clipping.
+        let bg_frame = self.current_background_frame();
+        let solid_bg = self.solid_background;
+        let base_config = self.config.clone();
+        let is_blackout = self.is_blackout;
+        let is_text_cleared = self.is_text_cleared;
+
+        let monitor_viewport = container(responsive(move |size| {
+            let preview_width = size.width.max(180.0);
+            let scale = (preview_width / 1280.0).clamp(0.18, 0.45);
+
+            let scaled_config = LuminaConfig {
+                projector_main_font_size: ((base_config.projector_main_font_size as f32 * scale)
+                    .round() as u16)
+                    .clamp(11, 24),
+                projector_footer_font_size:
+                    ((base_config.projector_footer_font_size as f32 * scale).round() as u16)
+                        .clamp(8, 13),
+                ..base_config.clone()
+            };
+
+            container(projector::view(
+                active_slide,
+                bg_frame.clone(),
+                solid_bg,
+                scaled_config,
+                is_blackout,
+                is_text_cleared,
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+        }))
+        .width(Length::Fill)
+        .height(Length::FillPortion(3))
+        .padding(3)
+        .class(cosmic::theme::Container::Custom(Box::new(
+            move |_theme: &Theme| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                border: Border {
+                    color: if projector_active {
+                        Color::from_rgb(0.85, 0.20, 0.30)
+                    } else {
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.18)
+                    },
+                    width: 1.5,
+                    radius: Radius::from(6.0),
+                },
+                ..Default::default()
+            },
+        )));
+
+        // Centered Slide Deck Transport Bar (placed above the 3 clear buttons)
+        let slide_counter = if self.slides.is_empty() {
+            "0 / 0".to_string()
+        } else {
+            format!("{} / {}", self.current_index + 1, self.slides.len())
+        };
+
+        let transport_row = row::with_capacity(5)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(Space::new().width(Length::Fill))
+            .push(button::standard("← Prev").on_press(Message::PreviousSlide))
+            .push(text::body(slide_counter))
+            .push(button::suggested("Next →").on_press(Message::NextSlide))
+            .push(Space::new().width(Length::Fill));
+
+        // FreeShow-style Layer Clear Strip (3 buttons below transport controls)
         let clear_strip = row::with_capacity(3)
-            .spacing(4)
+            .spacing(6)
             .push(
                 button::standard("Clear BG")
                     .width(Length::FillPortion(1))
@@ -329,27 +431,11 @@ impl LuminaApp {
                     .width(Length::FillPortion(1))
                     .on_press(Message::ToggleBlackout),
             );
-        let transport_row = row::with_capacity(3)
+
+        // Stage Background & Capture Deck
+        let mut media_section = column::with_capacity(3)
             .spacing(6)
-            .align_y(Alignment::Center)
-            .push(
-                button::standard("← Prev")
-                    .width(Length::FillPortion(1))
-                    .on_press(Message::PreviousSlide),
-            )
-            .push(text::caption(format!(
-                "{} / {}",
-                self.current_index + 1,
-                self.slides.len()
-            )))
-            .push(
-                button::suggested("Next →")
-                    .width(Length::FillPortion(1))
-                    .on_press(Message::NextSlide),
-            );
-        let mut media_controls = column::with_capacity(3)
-            .spacing(6)
-            .push(text::caption("Background & Capture"))
+            .push(text::caption("Stage Background & Capture"))
             .push(
                 row::with_capacity(2)
                     .spacing(6)
@@ -364,60 +450,56 @@ impl LuminaApp {
                             .on_press(Message::RefreshCaptureSources),
                     ),
             );
+
         if let Some(first_source) = self.capture_sources.first() {
             let label = match first_source {
-                CaptureSource::Monitor { name, .. } => format!("Capture: {name}"),
-                CaptureSource::Window { title, .. } => format!("Capture: {title}"),
+                CaptureSource::Monitor { name, .. } => format!("Share Screen: {name}"),
+                CaptureSource::Window { title, .. } => format!("Share Window: {title}"),
             };
-            media_controls = media_controls.push(
+            media_section = media_section.push(
                 button::standard(label)
                     .width(Length::Fill)
                     .on_press(Message::StartScreenCapture(first_source.clone())),
             );
         }
 
-        static EMPTY_SLIDE: std::sync::OnceLock<SlideContent> = std::sync::OnceLock::new();
-        let active_slide = self
-            .slides
-            .get(self.current_index)
-            .unwrap_or_else(|| EMPTY_SLIDE.get_or_init(SlideContent::default));
+        let media_card = container(media_section)
+            .width(Length::Fill)
+            .padding(8)
+            .class(cosmic::theme::Container::Custom(Box::new(
+                |_theme: &Theme| container::Style {
+                    background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.04))),
+                    border: Border {
+                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+                        width: 1.0,
+                        radius: Radius::from(6.0),
+                    },
+                    ..Default::default()
+                },
+            )));
 
-        let live_preview = container(projector::view(
-            active_slide,
-            self.current_background_frame(),
-            self.solid_background,
-            &self.config,
-            self.is_blackout,
-            self.is_text_cleared,
-        ))
-        .width(Length::Fill)
-        .height(Length::Fixed(185.0));
+        let lower_controls = column::with_capacity(4)
+            .spacing(8)
+            .height(Length::FillPortion(2))
+            .push(transport_row)
+            .push(clear_strip)
+            .push(Space::new().height(Length::Fill))
+            .push(media_card);
 
         container(
-            column::with_capacity(5)
+            column::with_capacity(3)
                 .spacing(10)
-                .push(
-                    row::with_capacity(3)
-                        .align_y(Alignment::Center)
-                        .push(text::heading("Output Preview"))
-                        .push(Space::new().width(Length::Fill))
-                        .push(text::caption(if projector_active {
-                            "LIVE"
-                        } else {
-                            "OFFLINE"
-                        })),
-                )
-                .push(live_preview)
-                .push(clear_strip)
-                .push(transport_row)
-                .push(media_controls),
+                .push(header)
+                .push(monitor_viewport)
+                .push(lower_controls),
         )
-        .width(Length::FillPortion(3))
+        .width(Length::FillPortion(2))
         .height(Length::Fill)
         .padding(10)
         .class(cosmic::theme::Container::Card)
         .into()
     }
+
     // ------------------------------------------------------------------------
     // Bottom Resource Drawer: Songs & Sermons Library Browser
     // ------------------------------------------------------------------------

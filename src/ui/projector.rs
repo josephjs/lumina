@@ -11,7 +11,7 @@ pub fn view<'a>(
     slide: &'a SlideContent,
     background_frame: Option<image::Handle>,
     solid_background: Option<Color>,
-    config: &'a LuminaConfig,
+    config: LuminaConfig,
     is_blackout: bool,
     is_text_cleared: bool,
 ) -> Element<'a, Message> {
@@ -82,12 +82,14 @@ pub fn view<'a>(
         .size(config.projector_footer_font_size)
         .align_x(Horizontal::Center);
 
+    let edge_padding = (config.projector_main_font_size / 2).clamp(8, 48);
+
     let text_overlay = container(
         column::with_capacity(4)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)
-            .padding(48)
+            .padding(edge_padding)
             .push(Space::new().height(Length::Fill))
             .push(main_text)
             .push(Space::new().height(Length::Fill))

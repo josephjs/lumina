@@ -219,7 +219,7 @@ impl cosmic::Application for LuminaApp {
                 active_slide,
                 self.current_background_frame(),
                 self.solid_background,
-                &self.config,
+                self.config.clone(),
                 self.is_blackout,
                 self.is_text_cleared,
             )
