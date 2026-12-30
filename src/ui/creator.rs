@@ -501,77 +501,205 @@ impl LuminaApp {
     // 4. Solid Background Tab
     // ========================================================================
     fn view_creator_background(&self) -> Element<'_, Message> {
-        let presets = row::with_capacity(5)
+        use crate::media::{BackgroundAnimation, BackgroundStyle, built_in_presets};
+
+        // 1. Curated Worship Presets
+        let presets = built_in_presets();
+        let mut preset_row = row::with_capacity(presets.len()).spacing(6);
+        for preset in presets {
+            preset_row = preset_row
+                .push(button::standard(preset.name).on_press(Message::LoadBgPreset(preset.config)));
+        }
+
+        // 2. Style & Animation Mode Selectors
+        let mut style_row = row::with_capacity(4).spacing(6);
+        for style in BackgroundStyle::ALL {
+            let btn = if self.draft_bg.style == style {
+                button::suggested(style.label()).on_press(Message::SetBgStyle(style))
+            } else {
+                button::standard(style.label()).on_press(Message::SetBgStyle(style))
+            };
+            style_row = style_row.push(btn);
+        }
+
+        let mut anim_row = row::with_capacity(4).spacing(6);
+        for anim in BackgroundAnimation::ALL {
+            let btn = if self.draft_bg.animation == anim {
+                button::suggested(anim.label()).on_press(Message::SetBgAnimation(anim))
+            } else {
+                button::standard(anim.label()).on_press(Message::SetBgAnimation(anim))
+            };
+            anim_row = anim_row.push(btn);
+        }
+
+        // 3. 3-Stop Color Scheme Editor (Primary, Secondary, Accent)
+        let stop_tabs = row::with_capacity(3)
+            .spacing(8)
+            .push(if self.draft_bg_stop_index == 0 {
+                button::suggested("Stop 1: Primary").on_press(Message::SetBgActiveStop(0))
+            } else {
+                button::standard("Stop 1: Primary").on_press(Message::SetBgActiveStop(0))
+            })
+            .push(if self.draft_bg_stop_index == 1 {
+                button::suggested("Stop 2: Secondary").on_press(Message::SetBgActiveStop(1))
+            } else {
+                button::standard("Stop 2: Secondary").on_press(Message::SetBgActiveStop(1))
+            })
+            .push(if self.draft_bg_stop_index == 2 {
+                button::suggested("Stop 3: Accent").on_press(Message::SetBgActiveStop(2))
+            } else {
+                button::standard("Stop 3: Accent").on_press(Message::SetBgActiveStop(2))
+            });
+
+        let (r, g, b) = match self.draft_bg_stop_index {
+            0 => self.draft_bg.color_primary,
+            1 => self.draft_bg.color_secondary,
+            _ => self.draft_bg.color_accent,
+        };
+
+        let c_pri = self.draft_bg.primary_color();
+        let c_sec = self.draft_bg.secondary_color();
+        let c_acc = self.draft_bg.accent_color();
+
+        let palette_bar = row::with_capacity(3)
             .spacing(8)
             .push(
-                button::standard("Pure Black")
-                    .on_press(Message::SetSolidBackground(Some(Color::BLACK))),
+                container(Space::new().width(Length::Fill).height(Length::Fixed(36.0)))
+                    .width(Length::FillPortion(1))
+                    .class(cosmic::theme::Container::Custom(Box::new(
+                        move |_theme: &Theme| container::Style {
+                            background: Some(Background::Color(c_pri)),
+                            border: Border {
+                                color: Color::from_rgba(1.0, 1.0, 1.0, 0.25),
+                                width: 1.0,
+                                radius: Radius::from(6.0),
+                            },
+                            ..Default::default()
+                        },
+                    ))),
             )
             .push(
-                button::standard("Midnight Blue").on_press(Message::SetSolidBackground(Some(
-                    Color::from_rgb(0.06, 0.12, 0.28),
-                ))),
+                container(Space::new().width(Length::Fill).height(Length::Fixed(36.0)))
+                    .width(Length::FillPortion(1))
+                    .class(cosmic::theme::Container::Custom(Box::new(
+                        move |_theme: &Theme| container::Style {
+                            background: Some(Background::Color(c_sec)),
+                            border: Border {
+                                color: Color::from_rgba(1.0, 1.0, 1.0, 0.25),
+                                width: 1.0,
+                                radius: Radius::from(6.0),
+                            },
+                            ..Default::default()
+                        },
+                    ))),
             )
             .push(
-                button::standard("Deep Crimson").on_press(Message::SetSolidBackground(Some(
-                    Color::from_rgb(0.28, 0.05, 0.10),
-                ))),
-            )
-            .push(
-                button::standard("Forest Emerald").on_press(Message::SetSolidBackground(Some(
-                    Color::from_rgb(0.05, 0.24, 0.18),
-                ))),
-            )
-            .push(
-                button::standard("Royal Purple").on_press(Message::SetSolidBackground(Some(
-                    Color::from_rgb(0.18, 0.08, 0.32),
-                ))),
+                container(Space::new().width(Length::Fill).height(Length::Fixed(36.0)))
+                    .width(Length::FillPortion(1))
+                    .class(cosmic::theme::Container::Custom(Box::new(
+                        move |_theme: &Theme| container::Style {
+                            background: Some(Background::Color(c_acc)),
+                            border: Border {
+                                color: Color::from_rgba(1.0, 1.0, 1.0, 0.25),
+                                width: 1.0,
+                                radius: Radius::from(6.0),
+                            },
+                            ..Default::default()
+                        },
+                    ))),
             );
-        let r = self.creator_bg_r;
-        let g = self.creator_bg_g;
-        let b = self.creator_bg_b;
-        let preview_color = Color::from_rgb8(r, g, b);
-        let swatch = container(Space::new().width(Length::Fill).height(Length::Fixed(64.0)))
-            .width(Length::Fill)
-            .class(cosmic::theme::Container::Custom(Box::new(
-                move |_theme: &Theme| container::Style {
-                    background: Some(Background::Color(preview_color)),
-                    border: Border {
-                        color: Color::from_rgba(1.0, 1.0, 1.0, 0.25),
-                        width: 1.0,
-                        radius: Radius::from(8.0),
-                    },
-                    ..Default::default()
-                },
-            )));
-        let sliders = column::with_capacity(6)
-            .spacing(8)
+
+        let color_sliders = column::with_capacity(6)
+            .spacing(6)
             .push(text::caption(format!("Red: {r}")))
-            .push(slider(0..=255, r, Message::CreatorBgRedChanged))
+            .push(slider(0..=255, r, Message::SetBgStopRed))
             .push(text::caption(format!("Green: {g}")))
-            .push(slider(0..=255, g, Message::CreatorBgGreenChanged))
+            .push(slider(0..=255, g, Message::SetBgStopGreen))
             .push(text::caption(format!("Blue: {b}")))
-            .push(slider(0..=255, b, Message::CreatorBgBlueChanged));
+            .push(slider(0..=255, b, Message::SetBgStopBlueChanged));
+
+        // 4. Geometry, Motion Speed & Readability Vignette Sliders
+        let motion_sliders = column::with_capacity(6)
+            .spacing(6)
+            .push(text::caption(format!(
+                "Gradient Angle: {:.0}°",
+                self.draft_bg.angle_degrees
+            )))
+            .push(slider(
+                0.0..=360.0,
+                self.draft_bg.angle_degrees,
+                Message::SetBgAngle,
+            ))
+            .push(text::caption(format!(
+                "Animation Speed: {:.2}x",
+                self.draft_bg.speed
+            )))
+            .push(slider(0.2..=2.0, self.draft_bg.speed, Message::SetBgSpeed))
+            .push(text::caption(format!(
+                "Edge Readability Vignette: {:.0}%",
+                self.draft_bg.vignette * 100.0
+            )))
+            .push(slider(
+                0.0..=0.8,
+                self.draft_bg.vignette,
+                Message::SetBgVignette,
+            ));
+
+        // 5. Live Preview & Apply Actions
+        let preview_handle = self.draft_bg.render_frame(self.bg_anim_elapsed_secs);
+        let live_preview = container(
+            cosmic::widget::image(preview_handle)
+                .width(Length::Fill)
+                .height(Length::Fixed(150.0))
+                .content_fit(cosmic::iced::ContentFit::Cover),
+        )
+        .width(Length::Fill)
+        .clip(true);
+
         let actions = row::with_capacity(3)
             .spacing(10)
             .push(
-                button::suggested("Apply Custom Background")
-                    .on_press(Message::ApplyCustomSolidBackground),
+                button::suggested("Apply to Stage & Projector")
+                    .on_press(Message::ApplyProceduralBackground),
             )
-            .push(button::standard("Reset to Black").on_press(Message::SetSolidBackground(None)));
-        container(
-            column::with_capacity(6)
-                .spacing(14)
-                .push(text::heading("Preset Stage Backgrounds"))
-                .push(presets)
-                .push(text::heading("Custom Color Builder"))
-                .push(swatch)
-                .push(sliders)
+            .push(button::standard("Clear Background").on_press(Message::StopBackgroundMedia));
+
+        let left_controls = container(
+            column::with_capacity(9)
+                .spacing(10)
+                .push(text::heading("1. Worship Color Presets"))
+                .push(widget::scrollable(preset_row))
+                .push(text::heading("2. Background Style"))
+                .push(style_row)
+                .push(text::heading("3. Motion & Animation"))
+                .push(anim_row)
+                .push(text::heading("4. 3-Stop Color Palette"))
+                .push(stop_tabs)
+                .push(palette_bar)
+                .push(color_sliders),
+        )
+        .width(Length::FillPortion(3))
+        .padding(14)
+        .class(cosmic::theme::Container::Card);
+
+        let right_controls = container(
+            column::with_capacity(5)
+                .spacing(12)
+                .push(text::heading("Live Background Preview"))
+                .push(live_preview)
+                .push(motion_sliders)
+                .push(Space::new().height(Length::Fill))
                 .push(actions),
         )
-        .width(Length::Fill)
-        .padding(16)
-        .class(cosmic::theme::Container::Card)
-        .into()
+        .width(Length::FillPortion(2))
+        .padding(14)
+        .class(cosmic::theme::Container::Card);
+
+        row::with_capacity(2)
+            .spacing(12)
+            .height(Length::Fill)
+            .push(widget::scrollable(left_controls).width(Length::FillPortion(3)))
+            .push(right_controls)
+            .into()
     }
 }

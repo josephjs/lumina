@@ -7,7 +7,7 @@ pub use message::{
 
 use crate::config::{CONFIG_VERSION, LuminaConfig};
 use crate::db::{LuminaDb, SearchHit};
-use crate::media::{CaptureSource, ScreenCaptureEngine, VideoPlayer};
+use crate::media::{CaptureSource, ProceduralBackground, ScreenCaptureEngine, VideoPlayer};
 use crate::remote::{RemoteCommand, RemoteServer, RemoteStateSnapshot};
 use crate::ui::projector;
 
@@ -91,6 +91,13 @@ pub struct LuminaApp {
 
     // video player related
     pub(crate) cached_video_frame: Option<widget::image::Handle>,
+
+    // Professional Procedural / Motion Background State
+    pub(crate) draft_bg: ProceduralBackground,
+    pub(crate) draft_bg_stop_index: usize, // 0 = Primary, 1 = Secondary, 2 = Accent
+    pub(crate) active_procedural_bg: Option<ProceduralBackground>,
+    pub(crate) procedural_bg_frame: Option<widget::image::Handle>,
+    pub(crate) bg_anim_elapsed_secs: f32,
 }
 
 impl cosmic::Application for LuminaApp {
@@ -193,6 +200,11 @@ impl cosmic::Application for LuminaApp {
             qr_data,
             is_video_paused: false,
             cached_video_frame: None,
+            draft_bg: ProceduralBackground::default(),
+            draft_bg_stop_index: 0,
+            active_procedural_bg: None,
+            procedural_bg_frame: None,
+            bg_anim_elapsed_secs: 0.0,
         };
 
         let maximize_task = if let Some(id) = operator_window_id {
@@ -297,6 +309,36 @@ impl cosmic::Application for LuminaApp {
             Subscription::none()
         };
 
+        let is_bg_animating = self
+            .active_procedural_bg
+            .as_ref()
+            .map(|bg| bg.is_animated())
+            .unwrap_or(false);
+
+        let bg_anim_tick = if is_bg_animating {
+            Subscription::run_with("lumina-bg-animation", |_| {
+                cosmic::iced::stream::channel(
+                    1,
+                    |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
+                        let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
+                        loop {
+                            handle
+                                .spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(50)).await;
+                                })
+                                .await
+                                .ok();
+                            if output.send(Message::BackgroundAnimationTick).await.is_err() {
+                                break;
+                            }
+                        }
+                    },
+                )
+            })
+        } else {
+            Subscription::none()
+        };
+
         struct RemoteRxHandle(Arc<Mutex<Option<mpsc::UnboundedReceiver<RemoteCommand>>>>);
 
         impl std::hash::Hash for RemoteRxHandle {
@@ -342,6 +384,7 @@ impl cosmic::Application for LuminaApp {
             timer_tick,
             remote_sub,
             config_sub,
+            bg_anim_tick,
         ])
     }
 }
@@ -350,6 +393,7 @@ impl LuminaApp {
         self.capture_engine
             .current_frame()
             .or_else(|| self.cached_video_frame.clone())
+            .or_else(|| self.procedural_bg_frame.clone())
     }
 
     pub(crate) fn sync_remote_state(&self) {

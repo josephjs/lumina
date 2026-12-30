@@ -883,6 +883,86 @@ impl LuminaApp {
                     _ => {}
                 }
             }
+
+            // ================================================================
+            // Professional Motion & Gradient Background Designer
+            // ================================================================
+            Message::SetBgStyle(style) => {
+                self.draft_bg.style = style;
+            }
+
+            Message::SetBgAnimation(anim) => {
+                self.draft_bg.animation = anim;
+            }
+
+            Message::SetBgActiveStop(stop_idx) => {
+                self.draft_bg_stop_index = stop_idx.min(2);
+            }
+
+            Message::SetBgStopRed(r) => match self.draft_bg_stop_index {
+                0 => self.draft_bg.color_primary.0 = r,
+                1 => self.draft_bg.color_secondary.0 = r,
+                _ => self.draft_bg.color_accent.0 = r,
+            },
+
+            Message::SetBgStopGreen(g) => match self.draft_bg_stop_index {
+                0 => self.draft_bg.color_primary.1 = g,
+                1 => self.draft_bg.color_secondary.1 = g,
+                _ => self.draft_bg.color_accent.1 = g,
+            },
+
+            Message::SetBgStopBlueChanged(b) => match self.draft_bg_stop_index {
+                0 => self.draft_bg.color_primary.2 = b,
+                1 => self.draft_bg.color_secondary.2 = b,
+                _ => self.draft_bg.color_accent.2 = b,
+            },
+
+            Message::SetBgAngle(angle) => {
+                self.draft_bg.angle_degrees = angle;
+            }
+
+            Message::SetBgSpeed(speed) => {
+                self.draft_bg.speed = speed;
+            }
+
+            Message::SetBgVignette(v) => {
+                self.draft_bg.vignette = v;
+            }
+
+            Message::LoadBgPreset(preset) => {
+                self.draft_bg = preset;
+            }
+
+            Message::ApplyProceduralBackground => {
+                // Stop video/capture if active so the custom motion background takes center stage
+                self.capture_engine.stop();
+                if let Some(ref vp) = self.video_player {
+                    vp.stop();
+                }
+                self.media_active = false;
+                self.is_video_paused = false;
+                self.cached_video_frame = None;
+                self.solid_background = None;
+
+                self.bg_anim_elapsed_secs = 0.0;
+                self.procedural_bg_frame = Some(self.draft_bg.render_frame(0.0));
+                self.active_procedural_bg = Some(self.draft_bg.clone());
+                self.is_blackout = false;
+                self.status_banner = Some(format!(
+                    "Applied {} ({})",
+                    self.draft_bg.style.label(),
+                    self.draft_bg.animation.label()
+                ));
+            }
+
+            Message::BackgroundAnimationTick => {
+                if let Some(ref bg) = self.active_procedural_bg {
+                    if bg.is_animated() {
+                        self.bg_anim_elapsed_secs += 0.05;
+                        self.procedural_bg_frame = Some(bg.render_frame(self.bg_anim_elapsed_secs));
+                    }
+                }
+            }
         }
         Task::none()
     }

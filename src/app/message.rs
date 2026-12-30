@@ -1,6 +1,6 @@
 use crate::config::LuminaConfig;
 use crate::db::{LuminaDb, SearchHit};
-use crate::media::CaptureSource;
+use crate::media::{BackgroundAnimation, BackgroundStyle, CaptureSource, ProceduralBackground};
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::window::Id as WindowId;
 use cosmic::iced::{Color, Size};
@@ -180,4 +180,18 @@ pub enum Message {
 
     // Global Keyboard Shortcuts
     KeyPressed(Key),
+
+    // Professional Motion & Gradient Background Designer
+    SetBgStyle(BackgroundStyle),
+    SetBgAnimation(BackgroundAnimation),
+    SetBgActiveStop(usize), // 0 = Primary, 1 = Secondary, 2 = Accent
+    SetBgStopRed(u8),
+    SetBgStopGreen(u8),
+    SetBgStopBlueChanged(u8),
+    SetBgAngle(f32),
+    SetBgSpeed(f32),
+    SetBgVignette(f32),
+    LoadBgPreset(ProceduralBackground),
+    ApplyProceduralBackground,
+    BackgroundAnimationTick,
 }
