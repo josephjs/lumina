@@ -1320,16 +1320,39 @@ impl LuminaApp {
             },
 
             Message::FullSongLoadedForService(Ok(song_slides)) => {
-                if !song_slides.is_empty() {
+                if let Some(first_slide) = song_slides.first() {
+                    if let Some(ref key) = first_slide.source_key {
+                        if let Some(existing_idx) = self
+                            .slides
+                            .iter()
+                            .position(|s| s.source_key.as_deref() == Some(key.as_str()))
+                        {
+                            self.current_index = existing_idx;
+                            self.is_blackout = false;
+                            self.is_text_cleared = false;
+                            self.status_banner =
+                                Some("Already in deck — jumped to existing item".into());
+                            self.sync_remote_state();
+                            return Task::none();
+                        }
+                    }
+
                     let count = song_slides.len();
                     let first_new_idx = self.slides.len();
                     self.slides.extend(song_slides);
                     self.current_index = first_new_idx;
                     self.is_blackout = false;
                     self.is_text_cleared = false;
-                    self.status_banner = Some(format!("Added {count} song slides to Show"));
+                    self.status_banner = Some(format!("Added {count} slides to Show"));
                     self.sync_remote_state();
                 }
+            }
+
+            Message::ClearServiceDeck => {
+                self.slides.clear();
+                self.current_index = 0;
+                self.status_banner = Some("Service deck cleared".into());
+                self.sync_remote_state();
             }
 
             Message::FullSongLoadedForService(Err(err)) => {

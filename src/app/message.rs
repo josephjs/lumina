@@ -213,4 +213,7 @@ pub enum Message {
     SplitBibleVerseIntoTwo,
 
     FullSongLoadedForService(Result<Vec<SlideContent>, String>),
+
+    // Service Playlist & Live Presentation Controls
+    ClearServiceDeck,
 }

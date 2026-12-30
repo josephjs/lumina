@@ -150,15 +150,20 @@ impl LuminaApp {
             service_list = service_list.push(item_row);
         }
 
+        let mut header_row = row::with_capacity(3)
+            .align_y(Alignment::Center)
+            .push(text::heading("Project / Service"))
+            .push(Space::new().width(Length::Fill));
+
+        if !self.slides.is_empty() {
+            header_row = header_row
+                .push(button::destructive("Clear Deck").on_press(Message::ClearServiceDeck));
+        }
+
         container(
             column::with_capacity(3)
                 .spacing(8)
-                .push(
-                    row::with_capacity(2)
-                        .align_y(Alignment::Center)
-                        .push(text::heading("Project / Service"))
-                        .push(Space::new().width(Length::Fill)),
-                )
+                .push(header_row)
                 .push(text::caption(format!(
                     "{} items in deck",
                     self.slides.len()
