@@ -209,4 +209,6 @@ pub enum Message {
     CancelBibleVerseEdit,
 
     ContentUpdated(Result<(String, String, Vec<SlideContent>), String>),
+
+    SplitBibleVerseIntoTwo,
 }

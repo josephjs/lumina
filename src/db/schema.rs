@@ -92,9 +92,9 @@ pub enum SearchHit {
 }
 
 impl SearchHit {
-    pub fn into_slide(self) -> SlideContent {
+    pub fn into_slides(self) -> Vec<SlideContent> {
         match self {
-            SearchHit::Song(s) => SlideContent {
+            SearchHit::Song(s) => vec![SlideContent {
                 title: format!("{} - {}", s.title, s.section_label),
                 body: s.lyrics,
                 footer: if s.ccli.is_empty() {
@@ -103,8 +103,8 @@ impl SearchHit {
                     format!("{} ({}) • CCLI #{}", s.title, s.section_label, s.ccli)
                 },
                 source_key: Some(format!("song:{}", s.song_id)),
-            },
-            SearchHit::Preaching(p) => SlideContent {
+            }],
+            SearchHit::Preaching(p) => vec![SlideContent {
                 title: p.heading,
                 body: p.body,
                 footer: if p.speaker.is_empty() {
@@ -113,13 +113,33 @@ impl SearchHit {
                     format!("{} • {}", p.sermon_title, p.speaker)
                 },
                 source_key: Some(format!("sermon:{}", p.sermon_id)),
-            },
-            SearchHit::Scripture(v) => SlideContent {
-                title: format!("{} {}:{}", v.book, v.chapter, v.verse),
-                body: v.text,
-                footer: format!("{} {}:{} ({})", v.book, v.chapter, v.verse, v.translation),
-                source_key: Some(format!("bible:{}", v.id)),
-            },
+            }],
+            SearchHit::Scripture(v) => {
+                let parts = split_verse_text(&v.text, 220);
+                let total = parts.len();
+                let source_key = Some(format!("bible:{}", v.id));
+
+                parts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, part_text)| {
+                        let part_suffix = if total > 1 {
+                            format!(" ({}/{})", idx + 1, total)
+                        } else {
+                            String::new()
+                        };
+                        SlideContent {
+                            title: format!("{} {}:{}{}", v.book, v.chapter, v.verse, part_suffix),
+                            body: part_text,
+                            footer: format!(
+                                "{} {}:{}{} ({})",
+                                v.book, v.chapter, v.verse, part_suffix, v.translation
+                            ),
+                            source_key: source_key.clone(),
+                        }
+                    })
+                    .collect()
+            }
         }
     }
 }
@@ -668,7 +688,7 @@ impl LuminaDb {
         &self,
         verse_id: i64,
         new_text: &str,
-    ) -> Result<SlideContent, sqlx::Error> {
+    ) -> Result<Vec<SlideContent>, sqlx::Error> {
         sqlx::query("UPDATE bible_verses SET text = ?1 WHERE id = ?2")
             .bind(new_text)
             .bind(verse_id)
@@ -682,17 +702,10 @@ impl LuminaDb {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(SlideContent {
-            title: format!("{} {}:{}", verse.book, verse.chapter, verse.verse),
-            body: verse.text,
-            footer: format!(
-                "{} {}:{} ({})",
-                verse.book, verse.chapter, verse.verse, verse.translation
-            ),
-            source_key: Some(format!("bible:{}", verse.id)),
-        })
+        Ok(SearchHit::Scripture(verse).into_slides())
     }
 }
+
 /// Converts raw user text into a safe FTS5 prefix expression so special characters
 /// never cause SQLite FTS syntax errors.
 fn sanitize_fts_prefix_query(input: &str) -> Option<String> {
@@ -747,4 +760,69 @@ fn parse_scripture_reference(input: &str) -> Option<(String, i64, Option<i64>)> 
         let chapter = ref_part.parse::<i64>().ok()?;
         Some((book_part, chapter, None))
     }
+}
+
+/// Splits long scripture text either on explicit `---` markers or cleanly at
+/// punctuation/word boundaries so every slide stays easy to read from the back row.
+pub fn split_verse_text(text: &str, max_chars: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+
+    // 1. Honor explicit operator slide breaks (`---`) if present
+    if trimmed.contains("\n---") || trimmed.starts_with("---") {
+        let manual: Vec<String> = trimmed
+            .split("---")
+            .map(|part| part.trim().to_string())
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !manual.is_empty() {
+            return manual;
+        }
+    }
+
+    // 2. Short verses stay on a single slide
+    if trimmed.chars().count() <= max_chars {
+        return vec![trimmed.to_string()];
+    }
+
+    // 3. Automatically split long verses into balanced chunks at punctuation/spaces
+    let mut slides = Vec::new();
+    let mut remaining = trimmed;
+
+    while remaining.chars().count() > max_chars {
+        let half_len = remaining.chars().count() / 2;
+        let search_limit = max_chars.min(half_len + 40);
+
+        // Convert char index to byte index safely
+        let byte_limit = remaining
+            .char_indices()
+            .nth(search_limit)
+            .map(|(idx, _)| idx)
+            .unwrap_or(remaining.len());
+
+        let window = &remaining[..byte_limit];
+
+        // Prefer splitting after a sentence or clause punctuation mark, otherwise last space
+        let split_byte = window
+            .rfind(['.', ';', '!', '?'])
+            .map(|i| i + 1)
+            .or_else(|| window.rfind([',', ':']).map(|i| i + 1))
+            .or_else(|| window.rfind(' '))
+            .unwrap_or(byte_limit);
+
+        let (chunk, rest) = remaining.split_at(split_byte);
+        let chunk_trimmed = chunk.trim();
+        if !chunk_trimmed.is_empty() {
+            slides.push(chunk_trimmed.to_string());
+        }
+        remaining = rest.trim();
+    }
+
+    if !remaining.is_empty() {
+        slides.push(remaining.to_string());
+    }
+
+    slides
 }

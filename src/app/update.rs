@@ -529,13 +529,17 @@ impl LuminaApp {
                 self.search_results = hits;
             }
             Message::AddSearchHitToService(hit) => {
-                let slide = hit.into_slide();
-                self.slides.push(slide);
-                self.current_index = self.slides.len() - 1;
-                self.is_blackout = false;
-                self.is_text_cleared = false;
-                self.sync_remote_state();
+                let new_slides = hit.into_slides();
+                if !new_slides.is_empty() {
+                    let first_new_idx = self.slides.len();
+                    self.slides.extend(new_slides);
+                    self.current_index = first_new_idx;
+                    self.is_blackout = false;
+                    self.is_text_cleared = false;
+                    self.sync_remote_state();
+                }
             }
+
             Message::ImportContentClicked => {
                 let Some(db) = self.db.clone() else {
                     return Task::none();
@@ -1118,11 +1122,11 @@ impl LuminaApp {
                             .get()
                             .expect("Tokio runtime not initialized")
                             .spawn(async move {
-                                let updated_slide = db
+                                let updated_slides = db
                                     .update_bible_verse(verse_id, &new_text)
                                     .await
                                     .map_err(|e| format!("Failed to update verse: {e}"))?;
-                                Ok((format!("Updated {label}"), source_key, vec![updated_slide]))
+                                Ok((format!("Updated {label}"), source_key, updated_slides))
                             })
                             .await
                             .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
@@ -1156,6 +1160,16 @@ impl LuminaApp {
 
             Message::ContentUpdated(Err(err)) => {
                 self.status_banner = Some(err);
+            }
+
+            Message::SplitBibleVerseIntoTwo => {
+                let current = self.creator_verse_content.text();
+                let clean = current.replace("\n---\n", " ").replace("---", " ");
+                let parts =
+                    crate::db::split_verse_text(&clean, (clean.chars().count() / 2).max(40));
+                let joined = parts.join("\n---\n");
+                self.creator_verse_content =
+                    cosmic::widget::text_editor::Content::with_text(&joined);
             }
         }
 

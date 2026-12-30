@@ -726,6 +726,10 @@ impl LuminaApp {
                 .push(
                     button::suggested("Save Verse & Sync Service")
                         .on_press(Message::SaveUpdatedBibleVerse),
+                )
+                .push(
+                    button::standard("Split Into 2 Slides")
+                        .on_press(Message::SplitBibleVerseIntoTwo),
                 );
 
             container(
