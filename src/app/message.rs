@@ -216,4 +216,5 @@ pub enum Message {
 
     // Service Playlist & Live Presentation Controls
     ClearServiceDeck,
+    ProceduralFrameReady(Option<cosmic::widget::image::Handle>),
 }

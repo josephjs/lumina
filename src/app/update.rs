@@ -738,7 +738,7 @@ impl LuminaApp {
                 }
             }
             Message::NextSlide => {
-                if self.current_index + 1 < self.slides.len() {
+                if !self.slides.is_empty() && self.current_index + 1 < self.slides.len() {
                     self.current_index += 1;
                     self.is_blackout = false;
                     self.is_text_cleared = false;
@@ -1043,10 +1043,35 @@ impl LuminaApp {
             }
 
             Message::BackgroundAnimationTick => {
-                if let Some(ref bg) = self.active_procedural_bg {
+                if self.bg_render_in_flight {
+                    return Task::none();
+                }
+                if let Some(bg) = self.active_procedural_bg.clone() {
                     if bg.is_animated() {
-                        self.bg_anim_elapsed_secs += 0.05;
-                        self.procedural_bg_frame = Some(bg.render_frame(self.bg_anim_elapsed_secs));
+                        self.bg_anim_elapsed_secs += 0.08;
+                        let t = self.bg_anim_elapsed_secs;
+                        self.bg_render_in_flight = true;
+
+                        return Task::perform(
+                            async move {
+                                crate::TOKIO_HANDLE
+                                    .get()
+                                    .expect("Tokio runtime not initialized")
+                                    .spawn_blocking(move || bg.render_frame(t))
+                                    .await
+                                    .ok()
+                            },
+                            |frame| cosmic::Action::App(Message::ProceduralFrameReady(frame)),
+                        );
+                    }
+                }
+            }
+
+            Message::ProceduralFrameReady(frame) => {
+                self.bg_render_in_flight = false;
+                if self.active_procedural_bg.is_some() {
+                    if let Some(handle) = frame {
+                        self.procedural_bg_frame = Some(handle);
                     }
                 }
             }

@@ -84,6 +84,7 @@ pub struct LuminaApp {
     pub(crate) capture_sources: Vec<CaptureSource>,
     pub(crate) media_active: bool,
     pub(crate) is_video_paused: bool,
+    pub(crate) bg_render_in_flight: bool,
 
     // Mobile Stage Remote
     pub(crate) remote_server: RemoteServer,
@@ -218,6 +219,7 @@ impl cosmic::Application for LuminaApp {
             editing_sermon_id: None,
             creator_verse_content: Content::new(),
             editing_verse: None,
+            bg_render_in_flight: false,
         };
 
         let maximize_task = if let Some(id) = operator_window_id {
