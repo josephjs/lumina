@@ -151,15 +151,18 @@ pub struct LuminaDb {
 
 impl LuminaDb {
     /// Opens (or creates) the SQLite database with WAL mode and initializes FTS5 tables.
-    pub async fn connect(db_path: impl AsRef<Path>) -> Result<Self, sqlx::Error> {
-        let path_str = db_path.as_ref().to_string_lossy();
-        let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", path_str))?
+    pub async fn connect(db_path: impl AsRef<std::path::Path>) -> Result<Self, sqlx::Error> {
+        let path = db_path.as_ref();
+        tracing::info!("Connecting to SQLite database at {}", path.display());
+
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(path)
             .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Normal)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+            .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
             .foreign_keys(true);
 
-        let pool = SqlitePoolOptions::new()
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(5)
             .connect_with(options)
             .await?;
@@ -303,7 +306,43 @@ impl LuminaDb {
     ) -> Result<Vec<SearchHit>, sqlx::Error> {
         let trimmed = raw_query.trim();
         if trimmed.is_empty() {
-            return Ok(Vec::new());
+            let mut recent_hits = Vec::new();
+
+            let recent_songs = sqlx::query_as::<_, SongSlide>(
+                r#"
+                SELECT
+                    ss.id, ss.song_id, s.title, s.author, s.ccli,
+                    ss.section_label, ss.slide_order, ss.lyrics
+                FROM song_slides ss
+                JOIN songs s ON s.id = ss.song_id
+                WHERE ss.slide_order = 0
+                ORDER BY s.id DESC
+                LIMIT ?1
+                "#,
+            )
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            recent_hits.extend(recent_songs.into_iter().map(SearchHit::Song));
+
+            let recent_sermons = sqlx::query_as::<_, PreachingSlide>(
+                r#"
+                SELECT
+                    ps.id, ps.sermon_id, sm.title AS sermon_title, sm.speaker,
+                    ps.slide_order, ps.heading, ps.body
+                FROM preaching_slides ps
+                JOIN sermons sm ON sm.id = ps.sermon_id
+                WHERE ps.slide_order = 0
+                ORDER BY sm.id DESC
+                LIMIT ?1
+                "#,
+            )
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+            recent_hits.extend(recent_sermons.into_iter().map(SearchHit::Preaching));
+
+            return Ok(recent_hits);
         }
 
         let mut results = Vec::new();
@@ -340,12 +379,13 @@ impl LuminaDb {
         .fetch_all(&self.pool)
         .await?;
         results.extend(song_hits.into_iter().map(SearchHit::Song));
+
         // 3. Search Preaching Slides via FTS5 BM25 ranking
         let preaching_hits = sqlx::query_as::<_, PreachingSlide>(
             r#"
             SELECT
-            ps.id, ps.sermon_id, sm.title AS sermon_title, sm.speaker,
-            ps.slide_order, ps.heading, ps.body
+                ps.id, ps.sermon_id, sm.title AS sermon_title, sm.speaker,
+                ps.slide_order, ps.heading, ps.body
             FROM preaching_slides_fts fts
             JOIN preaching_slides ps ON ps.id = fts.rowid
             JOIN sermons sm ON sm.id = ps.sermon_id
@@ -359,6 +399,7 @@ impl LuminaDb {
         .fetch_all(&self.pool)
         .await?;
         results.extend(preaching_hits.into_iter().map(SearchHit::Preaching));
+
         // 4. Search Bible Verse text via FTS5
         let bible_hits = sqlx::query_as::<_, BibleVerse>(
             r#"
@@ -377,6 +418,7 @@ impl LuminaDb {
         .fetch_all(&self.pool)
         .await?;
         results.extend(bible_hits.into_iter().map(SearchHit::Scripture));
+
         Ok(results)
     }
 

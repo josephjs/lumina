@@ -74,44 +74,69 @@ impl LuminaApp {
     // 1. Presentation-Style Song Slide Deck Editor
     // ========================================================================
     fn view_creator_song(&self) -> Element<'_, Message> {
-        let meta_bar = container(
-            row::with_capacity(4)
-                .spacing(10)
-                .align_y(Alignment::End)
+        let mode_heading = if self.editing_song_id.is_some() {
+            text::heading("Editing Existing Song")
+        } else {
+            text::heading("New Song")
+        };
+
+        let mut header_actions = row::with_capacity(4)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(mode_heading)
+            .push(Space::new().width(Length::Fill));
+
+        if self.editing_song_id.is_some() {
+            header_actions = header_actions
+                .push(button::standard("Cancel Edit").on_press(Message::CancelSongEdit))
                 .push(
-                    column::with_capacity(2)
-                        .width(Length::FillPortion(3))
-                        .spacing(4)
-                        .push(text::caption("Song Title *"))
-                        .push(
-                            text_input("e.g. Amazing Grace", &self.creator_song_title)
-                                .on_input(Message::CreatorSongTitleChanged),
-                        ),
-                )
-                .push(
-                    column::with_capacity(2)
-                        .width(Length::FillPortion(2))
-                        .spacing(4)
-                        .push(text::caption("Author / Artist"))
-                        .push(
-                            text_input("e.g. John Newton", &self.creator_song_author)
-                                .on_input(Message::CreatorSongAuthorChanged),
-                        ),
-                )
-                .push(
-                    column::with_capacity(2)
-                        .width(Length::FillPortion(1))
-                        .spacing(4)
-                        .push(text::caption("CCLI #"))
-                        .push(
-                            text_input("Optional", &self.creator_song_ccli)
-                                .on_input(Message::CreatorSongCcliChanged),
-                        ),
-                )
-                .push(
-                    button::suggested("Save Song & Add to Service")
+                    button::suggested("Update Song & Sync Service")
                         .on_press(Message::SaveCreatedSong),
-                ),
+                );
+        } else {
+            header_actions = header_actions.push(
+                button::suggested("Save Song & Add to Service").on_press(Message::SaveCreatedSong),
+            );
+        }
+
+        let meta_inputs = row::with_capacity(3)
+            .spacing(10)
+            .push(
+                column::with_capacity(2)
+                    .width(Length::FillPortion(3))
+                    .spacing(4)
+                    .push(text::caption("Song Title *"))
+                    .push(
+                        text_input("e.g. Amazing Grace", &self.creator_song_title)
+                            .on_input(Message::CreatorSongTitleChanged),
+                    ),
+            )
+            .push(
+                column::with_capacity(2)
+                    .width(Length::FillPortion(2))
+                    .spacing(4)
+                    .push(text::caption("Author / Artist"))
+                    .push(
+                        text_input("e.g. John Newton", &self.creator_song_author)
+                            .on_input(Message::CreatorSongAuthorChanged),
+                    ),
+            )
+            .push(
+                column::with_capacity(2)
+                    .width(Length::FillPortion(1))
+                    .spacing(4)
+                    .push(text::caption("CCLI #"))
+                    .push(
+                        text_input("Optional", &self.creator_song_ccli)
+                            .on_input(Message::CreatorSongCcliChanged),
+                    ),
+            );
+
+        let meta_bar = container(
+            column::with_capacity(2)
+                .spacing(8)
+                .push(header_actions)
+                .push(meta_inputs),
         )
         .width(Length::Fill)
         .padding(10)
@@ -220,7 +245,7 @@ impl LuminaApp {
                         .on_input(Message::SongDraftLabelChanged),
                 )
                 .push(text::caption(
-                    "Type or paste lyrics for this slide (press Enter for new lines):",
+                    "Type or paste lyrics for this slide (blank line splits into multiple slides):",
                 ))
                 .push(
                     text_editor(&active_slide.content)
@@ -252,6 +277,7 @@ impl LuminaApp {
             .push(left_deck)
             .push(editor_pane)
             .push(right_preview);
+
         column::with_capacity(2)
             .spacing(10)
             .height(Length::Fill)
@@ -259,38 +285,64 @@ impl LuminaApp {
             .push(workspace)
             .into()
     }
+
     // ========================================================================
     // 2. Presentation-Style Preaching / Sermon Slide Deck Editor
     // ========================================================================
     fn view_creator_preaching(&self) -> Element<'_, Message> {
-        let meta_bar = container(
-            row::with_capacity(3)
-                .spacing(10)
-                .align_y(Alignment::End)
+        let mode_heading = if self.editing_sermon_id.is_some() {
+            text::heading("Editing Existing Preaching")
+        } else {
+            text::heading("New Preaching")
+        };
+
+        let mut header_actions = row::with_capacity(4)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .push(mode_heading)
+            .push(Space::new().width(Length::Fill));
+
+        if self.editing_sermon_id.is_some() {
+            header_actions = header_actions
+                .push(button::standard("Cancel Edit").on_press(Message::CancelSermonEdit))
                 .push(
-                    column::with_capacity(2)
-                        .width(Length::FillPortion(3))
-                        .spacing(4)
-                        .push(text::caption("Sermon Title *"))
-                        .push(
-                            text_input("e.g. Walking in Faith", &self.creator_sermon_title)
-                                .on_input(Message::CreatorSermonTitleChanged),
-                        ),
-                )
-                .push(
-                    column::with_capacity(2)
-                        .width(Length::FillPortion(2))
-                        .spacing(4)
-                        .push(text::caption("Speaker / Preacher"))
-                        .push(
-                            text_input("e.g. Pastor John", &self.creator_sermon_speaker)
-                                .on_input(Message::CreatorSermonSpeakerChanged),
-                        ),
-                )
-                .push(
-                    button::suggested("Save Preaching & Add to Service")
+                    button::suggested("Update Preaching & Sync Service")
                         .on_press(Message::SaveCreatedSermon),
-                ),
+                );
+        } else {
+            header_actions = header_actions.push(
+                button::suggested("Save Preaching & Add to Service")
+                    .on_press(Message::SaveCreatedSermon),
+            );
+        }
+
+        let meta_inputs = row::with_capacity(2)
+            .spacing(10)
+            .push(
+                column::with_capacity(2)
+                    .width(Length::FillPortion(3))
+                    .spacing(4)
+                    .push(text::caption("Sermon Title *"))
+                    .push(
+                        text_input("e.g. Walking in Faith", &self.creator_sermon_title)
+                            .on_input(Message::CreatorSermonTitleChanged),
+                    ),
+            )
+            .push(
+                column::with_capacity(2)
+                    .width(Length::FillPortion(2))
+                    .spacing(4)
+                    .push(text::caption("Speaker / Preacher"))
+                    .push(
+                        text_input("e.g. Pastor John", &self.creator_sermon_speaker)
+                            .on_input(Message::CreatorSermonSpeakerChanged),
+                    ),
+            );
+        let meta_bar = container(
+            column::with_capacity(2)
+                .spacing(8)
+                .push(header_actions)
+                .push(meta_inputs),
         )
         .width(Length::Fill)
         .padding(10)
@@ -344,34 +396,33 @@ impl LuminaApp {
         let active_slide = &self.creator_sermon_slides[self.creator_sermon_active_idx];
         let active_text = active_slide.content.text();
         let editor_pane = container(
-            column::with_capacity(4)
-            .spacing(10)
-            .push(text::heading(format!(
-            "Editing Slide {}",
-            self.creator_sermon_active_idx + 1
-            )))
-            .push(
-            text_input("Slide Heading / Point Title", &active_slide.heading)
-            .on_input(Message::SermonDraftHeadingChanged),
-            )
-            .push(text::caption(
-            "Type or paste sermon points, scripture quotes, or notes (press Enter for new lines):",
-            ))
-            .push(
-            text_editor(&active_slide.content)
-            .placeholder("Type sermon slide content here...")
-            .height(Length::Fill)
-            .on_action(Message::SermonDraftEditorAction),
-            ),
-            )
-            .width(Length::FillPortion(4))
-            .height(Length::Fill)
-            .padding(12)
-            .class(cosmic::theme::Container::Card);
+                            column::with_capacity(4)
+                            .spacing(10)
+                            .push(text::heading(format!(
+                            "Editing Slide {}",
+                            self.creator_sermon_active_idx + 1
+                            )))
+                            .push(
+                            text_input("Slide Heading / Point Title", &active_slide.heading)
+                            .on_input(Message::SermonDraftHeadingChanged),
+                            )
+                            .push(text::caption(
+                            "Type or paste sermon points, scripture quotes, or notes (press Enter for new lines):",
+                            ))
+                            .push(
+                            text_editor(&active_slide.content)
+                            .placeholder("Type sermon slide content here...")
+                            .height(Length::Fill)
+                            .on_action(Message::SermonDraftEditorAction),
+                            ),
+                            )
+                            .width(Length::FillPortion(4))
+                            .height(Length::Fill)
+                            .padding(12)
+                            .class(cosmic::theme::Container::Card);
         // Right: Live 16:9 Slide Preview
         let right_preview =
             self.view_draft_slide_preview(active_slide.heading.clone(), active_text);
-
         let workspace = row::with_capacity(3)
             .spacing(10)
             .height(Length::Fill)

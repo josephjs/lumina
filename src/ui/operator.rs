@@ -344,8 +344,6 @@ impl LuminaApp {
             .push(Space::new().width(Length::Fill))
             .push(status_pill);
 
-        // Responsive 16:9 broadcast monitor that scales projector typography proportionally
-        // so multi-line lyrics and sermon points always fit cleanly without clipping.
         let scaled_config = LuminaConfig {
             projector_main_font_size: 14,
             projector_footer_font_size: 10,
@@ -380,7 +378,7 @@ impl LuminaApp {
             },
         )));
 
-        // Centered Slide Deck Transport Bar (placed above the 3 clear buttons)
+        // Centered Slide Deck Transport Bar
         let slide_counter = if self.slides.is_empty() {
             "0 / 0".to_string()
         } else {
@@ -396,7 +394,7 @@ impl LuminaApp {
             .push(button::suggested("Next →").on_press(Message::NextSlide))
             .push(Space::new().width(Length::Fill));
 
-        // FreeShow-style Layer Clear Strip (3 buttons below transport controls)
+        // FreeShow-style Layer Clear Strip
         let clear_strip = row::with_capacity(4)
             .spacing(4)
             .push(
@@ -420,13 +418,13 @@ impl LuminaApp {
                     .on_press(Message::ToggleBlackout),
             );
 
+        // Stage Background & Capture Deck
         let mut media_btn_row = row::with_capacity(3).spacing(6).push(
             button::standard("Load Video")
                 .width(Length::FillPortion(1))
                 .on_press(Message::OpenVideoBackgroundClicked),
         );
 
-        // Stage Background & Capture Deck
         if self.media_active {
             let pause_label = if self.is_video_paused {
                 "Resume"
@@ -452,6 +450,8 @@ impl LuminaApp {
             );
         }
 
+        let mut media_section = column::with_capacity(2).spacing(6).push(media_btn_row);
+
         if let Some(first_source) = self.capture_sources.first() {
             let raw_name = match first_source {
                 CaptureSource::Monitor { name, .. } => name.as_str(),
@@ -469,15 +469,14 @@ impl LuminaApp {
                 CaptureSource::Window { .. } => format!("Share Window ({short_name})"),
             };
 
-            media_btn_row = media_btn_row.push(
+            media_section = media_section.push(
                 button::standard(label)
                     .width(Length::Fill)
-                    .height(Length::FillPortion(2))
                     .on_press(Message::StartScreenCapture(first_source.clone())),
             );
         }
 
-        let media_card = container(media_btn_row)
+        let media_card = container(media_section)
             .width(Length::Fill)
             .padding(8)
             .class(cosmic::theme::Container::Custom(Box::new(
@@ -522,22 +521,26 @@ impl LuminaApp {
         } else {
             button::standard("All Library").on_press(Message::SetLibraryFilter(LibraryFilter::All))
         };
+
         let songs_tab = if self.library_filter == LibraryFilter::Songs {
             button::suggested("Songs").on_press(Message::SetLibraryFilter(LibraryFilter::Songs))
         } else {
             button::standard("Songs").on_press(Message::SetLibraryFilter(LibraryFilter::Songs))
         };
+
         let sermons_tab = if self.library_filter == LibraryFilter::Sermons {
             button::suggested("Sermons").on_press(Message::SetLibraryFilter(LibraryFilter::Sermons))
         } else {
             button::standard("Sermons").on_press(Message::SetLibraryFilter(LibraryFilter::Sermons))
         };
+
         let search_input = text_input(
             "Filter Songs & Sermons (or type Scripture ref like John 3:16)...",
             &self.search_query,
         )
         .width(Length::Fixed(420.0))
         .on_input(Message::SearchQueryChanged);
+
         let drawer_header = row::with_capacity(6)
             .spacing(8)
             .align_y(Alignment::Center)
@@ -547,11 +550,13 @@ impl LuminaApp {
             .push(sermons_tab)
             .push(Space::new().width(Length::Fill))
             .push(search_input);
-        let mut results_list = column::with_capacity(self.search_results.len()).spacing(4);
-        if self.search_query.is_empty() {
+
+        let mut results_list = column::with_capacity(self.search_results.len()).spacing(6);
+
+        if self.search_results.is_empty() {
             results_list = results_list.push(text::caption(
-                        "Type in the search box to browse imported Songs & Sermons, or click 'Import XML / MD' in the top bar.",
-                        ));
+                    "No saved Songs or Sermons yet. Click '+ Create Content' or 'Import XML / MD' in the top bar.",
+                ));
         } else {
             for hit in &self.search_results {
                 let matches_filter = match (self.library_filter, hit) {
@@ -560,37 +565,30 @@ impl LuminaApp {
                     (LibraryFilter::Sermons, SearchHit::Preaching(_)) => true,
                     _ => false,
                 };
+
                 if !matches_filter {
                     continue;
                 }
-                let (badge, title, snippet) = match hit {
+                let (badge, title, snippet, edit_msg) = match hit {
                     SearchHit::Song(s) => (
                         "[SONG]",
                         format!("{} ({})", s.title, s.section_label),
                         s.lyrics.replace('\n', " / "),
+                        Message::EditSongRequested(s.song_id),
                     ),
                     SearchHit::Preaching(p) => (
                         "[SERMON]",
                         format!("{} — {}", p.sermon_title, p.heading),
                         p.body.replace('\n', " "),
+                        Message::EditSermonRequested(p.sermon_id),
                     ),
                     SearchHit::Scripture(v) => (
                         "[BIBLE]",
                         format!("{} {}:{} ({})", v.book, v.chapter, v.verse, v.translation),
                         v.text.clone(),
+                        Message::EditBibleVerseRequested(v.clone()),
                     ),
                 };
-                let row_btn = button::standard(format!("{badge}  {title}  —  {snippet}"))
-                    .width(Length::Fill)
-                    .on_press(Message::AddSearchHitToService(hit.clone()));
-                results_list = results_list.push(row_btn);
-
-                let edit_msg = match hit {
-                    SearchHit::Song(s) => Message::EditSongRequested(s.song_id),
-                    SearchHit::Preaching(p) => Message::EditSermonRequested(p.sermon_id),
-                    SearchHit::Scripture(v) => Message::EditBibleVerseRequested(v.clone()),
-                };
-
                 let hit_row = row::with_capacity(2)
                     .spacing(6)
                     .align_y(Alignment::Center)
@@ -600,7 +598,6 @@ impl LuminaApp {
                             .on_press(Message::AddSearchHitToService(hit.clone())),
                     )
                     .push(button::suggested("Edit").on_press(edit_msg));
-
                 results_list = results_list.push(hit_row);
             }
         }
@@ -616,6 +613,7 @@ impl LuminaApp {
         .class(cosmic::theme::Container::Card)
         .into()
     }
+
     // ========================================================================
     // 3. Dedicated "Settings" Workspace (Projector Settings + Mobile Remote QR)
     // ========================================================================

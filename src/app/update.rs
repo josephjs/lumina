@@ -405,6 +405,7 @@ impl LuminaApp {
                 };
                 let title = self.creator_sermon_title.trim().to_string();
                 let speaker = self.creator_sermon_speaker.trim().to_string();
+
                 let slides: Vec<(String, String)> = self
                     .creator_sermon_slides
                     .iter()
@@ -422,32 +423,69 @@ impl LuminaApp {
                         }
                     })
                     .collect();
+
                 if title.is_empty() || slides.is_empty() {
                     self.status_banner =
                         Some("Enter a sermon title and text on at least one slide".into());
                     return Task::none();
                 }
+
+                let editing_id = self.editing_sermon_id.take();
+
                 self.creator_sermon_title.clear();
                 self.creator_sermon_speaker.clear();
                 self.creator_sermon_slides = vec![super::SermonDraftSlide::new("Point 1", "")];
                 self.creator_sermon_active_idx = 0;
-                return Task::perform(
-                    async move {
-                        crate::TOKIO_HANDLE
-                            .get()
-                            .expect("Tokio runtime not initialized")
-                            .spawn(async move {
-                                let created = db
-                                    .create_sermon(&title, &speaker, &slides)
-                                    .await
-                                    .map_err(|e| format!("Failed to save sermon: {e}"))?;
-                                Ok((format!("Created sermon '{title}'"), created))
-                            })
-                            .await
-                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
-                    },
-                    |res| cosmic::Action::App(Message::ContentCreated(res)),
-                );
+
+                if let Some(sermon_id) = editing_id {
+                    let source_key = format!("sermon:{sermon_id}");
+                    return Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    let updated = db
+                                        .update_sermon(sermon_id, &title, &speaker, &slides)
+                                        .await
+                                        .map_err(|e| {
+                                            tracing::error!("Failed to update sermon: {e}");
+                                            format!("Failed to update sermon: {e}")
+                                        })?;
+                                    tracing::info!("Updated sermon '{title}' (id={sermon_id})");
+                                    Ok((format!("Updated sermon '{title}'"), source_key, updated))
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                        },
+                        |res| cosmic::Action::App(Message::ContentUpdated(res)),
+                    );
+                } else {
+                    return Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    let created = db
+                                        .create_sermon(&title, &speaker, &slides)
+                                        .await
+                                        .map_err(|e| {
+                                            tracing::error!("Failed to save sermon: {e}");
+                                            format!("Failed to save sermon: {e}")
+                                        })?;
+                                    tracing::info!(
+                                        "Created sermon '{title}' ({} slides)",
+                                        created.len()
+                                    );
+                                    Ok((format!("Created sermon '{title}'"), created))
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                        },
+                        |res| cosmic::Action::App(Message::ContentCreated(res)),
+                    );
+                }
             }
 
             Message::ContentCreated(Ok((banner, new_slides))) => {
@@ -569,7 +607,14 @@ impl LuminaApp {
                     let translation = self.config.default_bible_translation.clone();
                     return Task::perform(
                         async move {
-                            db.search_all(&query, &translation, 30)
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    db.search_all(&query, &translation, 30)
+                                        .await
+                                        .unwrap_or_default()
+                                })
                                 .await
                                 .unwrap_or_default()
                         },
@@ -577,6 +622,7 @@ impl LuminaApp {
                     );
                 }
             }
+
             Message::SearchResultsReady(hits) => {
                 self.search_results = hits;
             }
