@@ -4,7 +4,7 @@ use cosmic::app::Task;
 use cosmic::dialog::file_chooser::{self, FileFilter};
 use cosmic::iced::keyboard::{Key, key::Named};
 use cosmic::iced::window;
-use cosmic::iced::{Color, Point, Size};
+use cosmic::iced::{Point, Size};
 
 impl LuminaApp {
     pub(super) fn handle_message(&mut self, message: Message) -> Task<Message> {
@@ -498,14 +498,7 @@ impl LuminaApp {
                 self.solid_background = color;
                 self.is_blackout = false;
             }
-            Message::CreatorBgRedChanged(r) => self.creator_bg_r = r,
-            Message::CreatorBgGreenChanged(g) => self.creator_bg_g = g,
-            Message::CreatorBgBlueChanged(b) => self.creator_bg_b = b,
-            Message::ApplyCustomSolidBackground => {
-                let color =
-                    Color::from_rgb8(self.creator_bg_r, self.creator_bg_g, self.creator_bg_b);
-                return self.handle_message(Message::SetSolidBackground(Some(color)));
-            }
+
             // ================================================================
             // Database, Search & File Import
             // ================================================================

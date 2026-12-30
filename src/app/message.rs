@@ -139,10 +139,6 @@ pub enum Message {
 
     // Solid Background Creator Controls
     SetSolidBackground(Option<Color>),
-    CreatorBgRedChanged(u8),
-    CreatorBgGreenChanged(u8),
-    CreatorBgBlueChanged(u8),
-    ApplyCustomSolidBackground,
 
     // Database & Search
     DatabaseReady(Result<LuminaDb, String>),
