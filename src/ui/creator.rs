@@ -39,7 +39,7 @@ impl LuminaApp {
             button::standard("Bible Verse").on_press(Message::SetCreatorTab(CreatorTab::BibleVerse))
         };
 
-        let tab_bar = row::with_capacity(7)
+        let tab_bar = row::with_capacity(8)
             .spacing(8)
             .align_y(Alignment::Center)
             .push(text::title4("Create Presentation Content"))
@@ -48,7 +48,8 @@ impl LuminaApp {
             .push(preaching_tab)
             .push(verse_tab)
             .push(timer_tab)
-            .push(bg_tab);
+            .push(bg_tab)
+            .push(button::destructive("Close").on_press(Message::ToggleCreatorWindow));
 
         let content: Element<'_, Message> = match self.creator_tab {
             CreatorTab::Song => self.view_creator_song(),
@@ -706,17 +707,34 @@ impl LuminaApp {
             ));
 
         // 5. Live Preview & Apply Actions
-        let preview_handle = self.draft_bg.render_frame(self.bg_anim_elapsed_secs);
+        let preview_handle = self
+            .draft_bg_preview_frame
+            .clone()
+            .unwrap_or_else(|| self.draft_bg.render_frame(0.0));
+
         let live_preview = container(
             cosmic::widget::image(preview_handle)
-                .width(Length::Fill)
-                .height(Length::Fixed(150.0))
-                .content_fit(cosmic::iced::ContentFit::Cover),
+                .width(Length::Fixed(240.0))
+                .height(Length::Fixed(135.0))
+                .content_fit(cosmic::iced::ContentFit::Contain),
         )
         .width(Length::Fill)
-        .clip(true);
+        .height(Length::Fixed(145.0))
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .class(cosmic::theme::Container::Custom(Box::new(
+            |_theme: &Theme| container::Style {
+                background: Some(Background::Color(Color::BLACK)),
+                border: Border {
+                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.2),
+                    width: 1.0,
+                    radius: Radius::from(6.0),
+                },
+                ..Default::default()
+            },
+        )));
 
-        let actions = row::with_capacity(3)
+        let actions = row::with_capacity(2)
             .spacing(10)
             .push(
                 button::suggested("Apply to Stage & Projector")
@@ -743,15 +761,14 @@ impl LuminaApp {
         .class(cosmic::theme::Container::Card);
 
         let right_controls = container(
-            column::with_capacity(5)
-                .spacing(12)
+            column::with_capacity(4)
+                .spacing(10)
                 .push(text::heading("Live Background Preview"))
                 .push(live_preview)
                 .push(motion_sliders)
-                .push(Space::new().height(Length::Fill))
                 .push(actions),
         )
-        .width(Length::FillPortion(2))
+        .width(Length::Fill)
         .padding(14)
         .class(cosmic::theme::Container::Card);
 
@@ -759,7 +776,7 @@ impl LuminaApp {
             .spacing(12)
             .height(Length::Fill)
             .push(widget::scrollable(left_controls).width(Length::FillPortion(3)))
-            .push(right_controls)
+            .push(widget::scrollable(right_controls).width(Length::FillPortion(2)))
             .into()
     }
 

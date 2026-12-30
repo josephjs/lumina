@@ -95,9 +95,10 @@ pub struct LuminaApp {
 
     // Professional Procedural / Motion Background State
     pub(crate) draft_bg: ProceduralBackground,
-    pub(crate) draft_bg_stop_index: usize, // 0 = Primary, 1 = Secondary, 2 = Accent
+    pub(crate) draft_bg_stop_index: usize,
+    pub(crate) draft_bg_preview_frame: Option<cosmic::widget::image::Handle>,
     pub(crate) active_procedural_bg: Option<ProceduralBackground>,
-    pub(crate) procedural_bg_frame: Option<widget::image::Handle>,
+    pub(crate) procedural_bg_frame: Option<cosmic::widget::image::Handle>,
     pub(crate) bg_anim_elapsed_secs: f32,
 
     // Active Edit Targets (None = Creating New, Some(id) = Updating Existing)
@@ -209,6 +210,7 @@ impl cosmic::Application for LuminaApp {
             cached_video_frame: None,
             draft_bg: ProceduralBackground::default(),
             draft_bg_stop_index: 0,
+            draft_bg_preview_frame: None,
             active_procedural_bg: None,
             procedural_bg_frame: None,
             bg_anim_elapsed_secs: 0.0,
@@ -274,7 +276,7 @@ impl cosmic::Application for LuminaApp {
         let media_tick = if self.media_active && !self.is_video_paused {
             Subscription::run_with("lumina-media-playback", |_| {
                 cosmic::iced::stream::channel(
-                    32,
+                    100,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
@@ -299,7 +301,7 @@ impl cosmic::Application for LuminaApp {
         let timer_tick = if self.timer_remaining_secs.is_some() {
             Subscription::run_with("lumina-countdown-timer", |_| {
                 cosmic::iced::stream::channel(
-                    16,
+                    32,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
@@ -326,16 +328,17 @@ impl cosmic::Application for LuminaApp {
             .map(|bg| bg.is_animated())
             .unwrap_or(false);
 
+        // In src/app.rs inside subscription(&self):
         let bg_anim_tick = if is_bg_animating {
             Subscription::run_with("lumina-bg-animation", |_| {
                 cosmic::iced::stream::channel(
-                    32,
+                    100,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
                             handle
                                 .spawn(async move {
-                                    tokio::time::sleep(Duration::from_millis(50)).await;
+                                    tokio::time::sleep(Duration::from_millis(100)).await;
                                 })
                                 .await
                                 .ok();
@@ -362,7 +365,7 @@ impl cosmic::Application for LuminaApp {
         let remote_sub = Subscription::run_with(rx_holder, |handle| {
             let rx_holder = Arc::clone(&handle.0);
             cosmic::iced::stream::channel(
-                32,
+                48,
                 move |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                     let maybe_rx = rx_holder.lock().ok().and_then(|mut g| g.take());
                     if let Some(mut rx) = maybe_rx {
@@ -388,6 +391,8 @@ impl cosmic::Application for LuminaApp {
         )
         .map(|update| Message::ConfigUpdated(update.config));
         Subscription::batch([
+            cosmic::iced::window::close_events().map(Message::WindowClosed),
+            cosmic::iced::window::open_events().map(Message::WindowOpened),
             window_events,
             window_open_events,
             key_events,

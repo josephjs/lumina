@@ -1,7 +1,7 @@
 use cosmic::widget::image::Handle as ImageHandle;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
 use xcap::{Monitor, Window};
@@ -38,16 +38,27 @@ impl ScreenCaptureEngine {
             }
         }
 
-        if let Ok(windows) = Window::all() {
-            for w in windows {
-                if w.is_minimized().unwrap_or(true) {
+        if let Ok(windows) = xcap::Window::all() {
+            for win in windows {
+                if win.is_minimized().unwrap_or(true) {
                     continue;
                 }
-                if let (Ok(id), Ok(title)) = (w.id(), w.title()) {
-                    if !title.trim().is_empty() {
-                        sources.push(CaptureSource::Window { id, title });
-                    }
+                let title = win.title().unwrap_or_default();
+                let app_name = win.app_name().unwrap_or_default();
+
+                // Exclude Lumina's own windows from screen-share targets
+                if title.is_empty()
+                    || title.contains("Lumina")
+                    || title.contains("Create Presentation Content")
+                    || app_name.eq_ignore_ascii_case("lumina")
+                {
+                    continue;
                 }
+
+                sources.push(CaptureSource::Window {
+                    id: win.id().unwrap_or(0),
+                    title,
+                });
             }
         }
 

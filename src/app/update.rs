@@ -77,16 +77,11 @@ impl LuminaApp {
             }
 
             Message::WindowClosed(id) => {
-                if Some(id) == self.projector_window_id {
+                if self.projector_window_id == Some(id) {
                     self.projector_window_id = None;
-                } else if Some(id) == self.creator_window_id {
+                }
+                if self.creator_window_id == Some(id) {
                     self.creator_window_id = None;
-                } else if Some(id) == self.operator_window_id {
-                    self.capture_engine.stop();
-                    if let Some(ref vp) = self.video_player {
-                        vp.stop();
-                    }
-                    return cosmic::iced::exit();
                 }
             }
 

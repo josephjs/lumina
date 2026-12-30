@@ -108,8 +108,8 @@ impl ProceduralBackground {
 
     /// Renders a smooth 480x270 RGBA frame (upscales cleanly via GPU bilinear filtering).
     pub fn render_frame(&self, time_secs: f32) -> Handle {
-        const W: u32 = 480;
-        const H: u32 = 270;
+        const W: u32 = 240;
+        const H: u32 = 135;
 
         let mut rgba = vec![0u8; (W * H * 4) as usize];
         let t = if self.is_animated() {
