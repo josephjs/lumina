@@ -140,10 +140,6 @@ impl VideoPlayer {
         }
     }
 
-    pub fn current_frame(&self) -> Option<cosmic::widget::image::Handle> {
-        self.latest_frame.lock().ok().and_then(|g| g.clone())
-    }
-
     pub fn pause(&self) {
         let _ = self.pipeline.set_state(gst::State::Paused);
     }

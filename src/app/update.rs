@@ -24,6 +24,7 @@ impl LuminaApp {
             // Multi-Window Lifecycle (Projector + Content Creator)
             // ================================================================
             Message::ToggleProjectorWindow => {
+                tracing::info!("Toggled projector window");
                 if let Some(proj_id) = self.projector_window_id.take() {
                     return window::close(proj_id).map(cosmic::Action::App);
                 } else {
@@ -510,8 +511,10 @@ impl LuminaApp {
             // ================================================================
             Message::DatabaseReady(Ok(db)) => {
                 self.db = Some(db);
+                tracing::info!("SQLite database connected");
             }
             Message::DatabaseReady(Err(err)) => {
+                tracing::error!("Database connection failed: {err}");
                 self.status_banner = Some(err);
             }
             Message::SearchQueryChanged(query) => {
@@ -770,6 +773,8 @@ impl LuminaApp {
                 self.is_video_paused = false;
                 self.cached_video_frame = None;
 
+                tracing::info!("Loaded background media: {}", path.display());
+
                 // Keep solid_background if loading an audio-only file like .flac
                 let is_audio_only = path
                     .extension()
@@ -934,6 +939,7 @@ impl LuminaApp {
             }
 
             Message::ApplyProceduralBackground => {
+                tracing::info!("Applied procedural background: {:?}", self.draft_bg.style);
                 // Stop video/capture if active so the custom motion background takes center stage
                 self.capture_engine.stop();
                 if let Some(ref vp) = self.video_player {
