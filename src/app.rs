@@ -1,6 +1,7 @@
 mod message;
 mod update;
 
+use cosmic::widget::text_editor::Content;
 pub use message::{
     CreatorTab, LibraryFilter, Message, SermonDraftSlide, SlideContent, SongDraftSlide, TopMode,
 };
@@ -98,6 +99,12 @@ pub struct LuminaApp {
     pub(crate) active_procedural_bg: Option<ProceduralBackground>,
     pub(crate) procedural_bg_frame: Option<widget::image::Handle>,
     pub(crate) bg_anim_elapsed_secs: f32,
+
+    // Active Edit Targets (None = Creating New, Some(id) = Updating Existing)
+    pub(crate) editing_song_id: Option<i64>,
+    pub(crate) editing_sermon_id: Option<i64>,
+    pub(crate) editing_verse: Option<crate::db::BibleVerse>,
+    pub(crate) creator_verse_content: cosmic::widget::text_editor::Content,
 }
 
 impl cosmic::Application for LuminaApp {
@@ -205,6 +212,10 @@ impl cosmic::Application for LuminaApp {
             active_procedural_bg: None,
             procedural_bg_frame: None,
             bg_anim_elapsed_secs: 0.0,
+            editing_song_id: None,
+            editing_sermon_id: None,
+            creator_verse_content: Content::new(),
+            editing_verse: None,
         };
 
         let maximize_task = if let Some(id) = operator_window_id {

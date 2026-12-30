@@ -30,6 +30,7 @@ pub enum CreatorTab {
     #[default]
     Song,
     Preaching,
+    BibleVerse,
     Timer,
     Background,
 }
@@ -72,6 +73,7 @@ pub struct SlideContent {
     pub title: String,
     pub body: String,
     pub footer: String,
+    pub source_key: Option<String>,
 }
 
 impl Default for SlideContent {
@@ -80,6 +82,7 @@ impl Default for SlideContent {
             title: "No Slide Selected".into(),
             body: String::new(),
             footer: String::new(),
+            source_key: None,
         }
     }
 }
@@ -190,4 +193,20 @@ pub enum Message {
     LoadBgPreset(ProceduralBackground),
     ApplyProceduralBackground,
     BackgroundAnimationTick,
+
+    // Edit & Update Existing Library Items (Songs, Sermons, Bible Verses)
+    EditSongRequested(i64),
+    SongLoadedForEdit(Result<(i64, String, String, String, Vec<(String, String)>), String>),
+    CancelSongEdit,
+
+    EditSermonRequested(i64),
+    SermonLoadedForEdit(Result<(i64, String, String, Vec<(String, String)>), String>),
+    CancelSermonEdit,
+
+    EditBibleVerseRequested(crate::db::BibleVerse),
+    CreatorVerseEditorAction(text_editor::Action),
+    SaveUpdatedBibleVerse,
+    CancelBibleVerseEdit,
+
+    ContentUpdated(Result<(String, String, Vec<SlideContent>), String>),
 }

@@ -6,7 +6,7 @@ use sqlx::{
 use std::path::Path;
 use std::str::FromStr;
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct SongSlide {
     pub id: i64,
     pub song_id: i64,
@@ -29,11 +29,12 @@ impl From<SongSlide> for SlideContent {
             title: format!("{} - {}", s.title, s.section_label),
             body: s.lyrics,
             footer,
+            source_key: None,
         }
     }
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct PreachingSlide {
     pub id: i64,
     pub sermon_id: i64,
@@ -55,6 +56,7 @@ impl From<PreachingSlide> for SlideContent {
             title: p.heading,
             body: p.body,
             footer,
+            source_key: None,
         }
     }
 }
@@ -76,6 +78,7 @@ impl From<BibleVerse> for SlideContent {
             title: reference.clone(),
             body: v.text,
             footer: format!("{} • {}", reference, v.translation),
+            source_key: None,
         }
     }
 }
@@ -91,9 +94,32 @@ pub enum SearchHit {
 impl SearchHit {
     pub fn into_slide(self) -> SlideContent {
         match self {
-            SearchHit::Song(s) => s.into(),
-            SearchHit::Preaching(p) => p.into(),
-            SearchHit::Scripture(v) => v.into(),
+            SearchHit::Song(s) => SlideContent {
+                title: format!("{} - {}", s.title, s.section_label),
+                body: s.lyrics,
+                footer: if s.ccli.is_empty() {
+                    format!("{} • {}", s.title, s.section_label)
+                } else {
+                    format!("{} ({}) • CCLI #{}", s.title, s.section_label, s.ccli)
+                },
+                source_key: Some(format!("song:{}", s.song_id)),
+            },
+            SearchHit::Preaching(p) => SlideContent {
+                title: p.heading,
+                body: p.body,
+                footer: if p.speaker.is_empty() {
+                    p.sermon_title
+                } else {
+                    format!("{} • {}", p.sermon_title, p.speaker)
+                },
+                source_key: Some(format!("sermon:{}", p.sermon_id)),
+            },
+            SearchHit::Scripture(v) => SlideContent {
+                title: format!("{} {}:{}", v.book, v.chapter, v.verse),
+                body: v.text,
+                footer: format!("{} {}:{} ({})", v.book, v.chapter, v.verse, v.translation),
+                source_key: Some(format!("bible:{}", v.id)),
+            },
         }
     }
 }
@@ -427,6 +453,7 @@ impl LuminaDb {
                 title: format!("{title} - {label}"),
                 body: lyrics.clone(),
                 footer,
+                source_key: Some(format!("song:{song_id}")),
             });
         }
 
@@ -474,11 +501,196 @@ impl LuminaDb {
                 title: heading.clone(),
                 body: body.clone(),
                 footer,
+                source_key: Some(format!("sermon:{sermon_id}")),
             });
         }
 
         tx.commit().await?;
         Ok(created_slides)
+    }
+
+    /// Loads a full song (metadata + ordered slides) into the editor.
+    pub async fn load_song_for_edit(
+        &self,
+        song_id: i64,
+    ) -> Result<(String, String, String, Vec<(String, String)>), sqlx::Error> {
+        let (title, author, ccli): (String, String, String) =
+            sqlx::query_as("SELECT title, author, ccli FROM songs WHERE id = ?1")
+                .bind(song_id)
+                .fetch_one(&self.pool)
+                .await?;
+
+        let sections: Vec<(String, String)> = sqlx::query_as(
+            "SELECT section_label, lyrics FROM song_slides WHERE song_id = ?1 ORDER BY slide_order ASC",
+        )
+        .bind(song_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok((title, author, ccli, sections))
+    }
+
+    /// Updates an existing song and replaces its slides inside a transaction.
+    pub async fn update_song(
+        &self,
+        song_id: i64,
+        title: &str,
+        author: &str,
+        ccli: &str,
+        sections: &[(String, String)],
+    ) -> Result<Vec<SlideContent>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query("UPDATE songs SET title = ?1, author = ?2, ccli = ?3 WHERE id = ?4")
+            .bind(title)
+            .bind(author)
+            .bind(ccli)
+            .bind(song_id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query("DELETE FROM song_slides WHERE song_id = ?1")
+            .bind(song_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let source_key = Some(format!("song:{song_id}"));
+        let mut updated_slides = Vec::with_capacity(sections.len());
+
+        for (order, (label, lyrics)) in sections.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO song_slides (song_id, section_label, slide_order, lyrics)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(song_id)
+            .bind(label)
+            .bind(order as i64)
+            .bind(lyrics)
+            .execute(&mut *tx)
+            .await?;
+
+            let footer = if ccli.is_empty() {
+                format!("{title} • {label}")
+            } else {
+                format!("{title} ({label}) • CCLI #{ccli}")
+            };
+
+            updated_slides.push(SlideContent {
+                title: format!("{title} - {label}"),
+                body: lyrics.clone(),
+                footer,
+                source_key: source_key.clone(),
+            });
+        }
+
+        tx.commit().await?;
+        Ok(updated_slides)
+    }
+
+    /// Loads a full preaching outline (metadata + ordered slides) into the editor.
+    pub async fn load_sermon_for_edit(
+        &self,
+        sermon_id: i64,
+    ) -> Result<(String, String, Vec<(String, String)>), sqlx::Error> {
+        let (title, speaker): (String, String) =
+            sqlx::query_as("SELECT title, speaker FROM sermons WHERE id = ?1")
+                .bind(sermon_id)
+                .fetch_one(&self.pool)
+                .await?;
+
+        let slides: Vec<(String, String)> = sqlx::query_as(
+            "SELECT heading, body FROM preaching_slides WHERE sermon_id = ?1 ORDER BY slide_order ASC",
+        )
+        .bind(sermon_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok((title, speaker, slides))
+    }
+
+    /// Updates an existing sermon and replaces its slides inside a transaction.
+    pub async fn update_sermon(
+        &self,
+        sermon_id: i64,
+        sermon_title: &str,
+        speaker: &str,
+        slides: &[(String, String)],
+    ) -> Result<Vec<SlideContent>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+
+        sqlx::query("UPDATE sermons SET title = ?1, speaker = ?2 WHERE id = ?3")
+            .bind(sermon_title)
+            .bind(speaker)
+            .bind(sermon_id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query("DELETE FROM preaching_slides WHERE sermon_id = ?1")
+            .bind(sermon_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let source_key = Some(format!("sermon:{sermon_id}"));
+        let mut updated_slides = Vec::with_capacity(slides.len());
+
+        for (order, (heading, body)) in slides.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO preaching_slides (sermon_id, slide_order, heading, body)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(sermon_id)
+            .bind(order as i64)
+            .bind(heading)
+            .bind(body)
+            .execute(&mut *tx)
+            .await?;
+
+            let footer = if speaker.is_empty() {
+                sermon_title.to_string()
+            } else {
+                format!("{sermon_title} • {speaker}")
+            };
+
+            updated_slides.push(SlideContent {
+                title: heading.clone(),
+                body: body.clone(),
+                footer,
+                source_key: source_key.clone(),
+            });
+        }
+
+        tx.commit().await?;
+        Ok(updated_slides)
+    }
+
+    /// Updates the text of an imported Bible verse by its primary key `id`.
+    pub async fn update_bible_verse(
+        &self,
+        verse_id: i64,
+        new_text: &str,
+    ) -> Result<SlideContent, sqlx::Error> {
+        sqlx::query("UPDATE bible_verses SET text = ?1 WHERE id = ?2")
+            .bind(new_text)
+            .bind(verse_id)
+            .execute(&self.pool)
+            .await?;
+
+        let verse: BibleVerse = sqlx::query_as(
+            "SELECT id, translation, book, chapter, verse, text FROM bible_verses WHERE id = ?1",
+        )
+        .bind(verse_id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(SlideContent {
+            title: format!("{} {}:{}", verse.book, verse.chapter, verse.verse),
+            body: verse.text,
+            footer: format!(
+                "{} {}:{} ({})",
+                verse.book, verse.chapter, verse.verse, verse.translation
+            ),
+            source_key: Some(format!("bible:{}", verse.id)),
+        })
     }
 }
 /// Converts raw user text into a safe FTS5 prefix expression so special characters

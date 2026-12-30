@@ -584,6 +584,24 @@ impl LuminaApp {
                     .width(Length::Fill)
                     .on_press(Message::AddSearchHitToService(hit.clone()));
                 results_list = results_list.push(row_btn);
+
+                let edit_msg = match hit {
+                    SearchHit::Song(s) => Message::EditSongRequested(s.song_id),
+                    SearchHit::Preaching(p) => Message::EditSermonRequested(p.sermon_id),
+                    SearchHit::Scripture(v) => Message::EditBibleVerseRequested(v.clone()),
+                };
+
+                let hit_row = row::with_capacity(2)
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .push(
+                        button::standard(format!("{badge}  {title}  —  {snippet}"))
+                            .width(Length::Fill)
+                            .on_press(Message::AddSearchHitToService(hit.clone())),
+                    )
+                    .push(button::suggested("Edit").on_press(edit_msg));
+
+                results_list = results_list.push(hit_row);
             }
         }
         container(

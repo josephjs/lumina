@@ -447,6 +447,7 @@ impl LuminaApp {
                     title: format!("Timer: {label}"),
                     body: format!("{label}\n\n{formatted}"),
                     footer: "Countdown Timer".into(),
+                    source_key: None,
                 };
                 if let Some(idx) = self.timer_slide_index.filter(|&i| i < self.slides.len()) {
                     self.slides[idx] = timer_slide;
@@ -962,7 +963,202 @@ impl LuminaApp {
                     }
                 }
             }
+
+            // ================================================================
+            // Edit & Update Existing Songs, Sermons & Bible Verses
+            // ================================================================
+            Message::EditSongRequested(song_id) => {
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                return Task::perform(
+                    async move {
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                let (title, author, ccli, sections) = db
+                                    .load_song_for_edit(song_id)
+                                    .await
+                                    .map_err(|e| format!("Failed to load song: {e}"))?;
+                                Ok((song_id, title, author, ccli, sections))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::SongLoadedForEdit(res)),
+                );
+            }
+
+            Message::SongLoadedForEdit(Ok((song_id, title, author, ccli, sections))) => {
+                self.editing_song_id = Some(song_id);
+                self.creator_song_title = title;
+                self.creator_song_author = author;
+                self.creator_song_ccli = ccli;
+                self.creator_song_slides = if sections.is_empty() {
+                    vec![super::SongDraftSlide::new("Verse 1", "")]
+                } else {
+                    sections
+                        .into_iter()
+                        .map(|(label, lyrics)| super::SongDraftSlide::new(label, &lyrics))
+                        .collect()
+                };
+                self.creator_song_active_idx = 0;
+                self.creator_tab = super::CreatorTab::Song;
+
+                if self.creator_window_id.is_none() {
+                    return self.handle_message(Message::ToggleCreatorWindow);
+                }
+            }
+
+            Message::SongLoadedForEdit(Err(err)) => {
+                self.status_banner = Some(err);
+            }
+
+            Message::CancelSongEdit => {
+                self.editing_song_id = None;
+                self.creator_song_title.clear();
+                self.creator_song_author.clear();
+                self.creator_song_ccli.clear();
+                self.creator_song_slides = vec![super::SongDraftSlide::new("Verse 1", "")];
+                self.creator_song_active_idx = 0;
+            }
+
+            Message::EditSermonRequested(sermon_id) => {
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                return Task::perform(
+                    async move {
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                let (title, speaker, slides) = db
+                                    .load_sermon_for_edit(sermon_id)
+                                    .await
+                                    .map_err(|e| format!("Failed to load sermon: {e}"))?;
+                                Ok((sermon_id, title, speaker, slides))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::SermonLoadedForEdit(res)),
+                );
+            }
+
+            Message::SermonLoadedForEdit(Ok((sermon_id, title, speaker, slides))) => {
+                self.editing_sermon_id = Some(sermon_id);
+                self.creator_sermon_title = title;
+                self.creator_sermon_speaker = speaker;
+                self.creator_sermon_slides = if slides.is_empty() {
+                    vec![super::SermonDraftSlide::new("Point 1", "")]
+                } else {
+                    slides
+                        .into_iter()
+                        .map(|(heading, body)| super::SermonDraftSlide::new(heading, &body))
+                        .collect()
+                };
+                self.creator_sermon_active_idx = 0;
+                self.creator_tab = super::CreatorTab::Preaching;
+
+                if self.creator_window_id.is_none() {
+                    return self.handle_message(Message::ToggleCreatorWindow);
+                }
+            }
+
+            Message::SermonLoadedForEdit(Err(err)) => {
+                self.status_banner = Some(err);
+            }
+
+            Message::CancelSermonEdit => {
+                self.editing_sermon_id = None;
+                self.creator_sermon_title.clear();
+                self.creator_sermon_speaker.clear();
+                self.creator_sermon_slides = vec![super::SermonDraftSlide::new("Point 1", "")];
+                self.creator_sermon_active_idx = 0;
+            }
+
+            Message::EditBibleVerseRequested(verse) => {
+                self.creator_verse_content =
+                    cosmic::widget::text_editor::Content::with_text(&verse.text);
+                self.editing_verse = Some(verse);
+                self.creator_tab = super::CreatorTab::BibleVerse;
+
+                if self.creator_window_id.is_none() {
+                    return self.handle_message(Message::ToggleCreatorWindow);
+                }
+            }
+
+            Message::CreatorVerseEditorAction(action) => {
+                self.creator_verse_content.perform(action);
+            }
+
+            Message::SaveUpdatedBibleVerse => {
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                let Some(verse) = self.editing_verse.take() else {
+                    return Task::none();
+                };
+                let new_text = self.creator_verse_content.text().trim().to_string();
+                if new_text.is_empty() {
+                    self.status_banner = Some("Verse text cannot be empty".into());
+                    self.editing_verse = Some(verse);
+                    return Task::none();
+                }
+
+                let verse_id = verse.id;
+                let source_key = format!("bible:{verse_id}");
+                let label = format!("{} {}:{}", verse.book, verse.chapter, verse.verse);
+
+                return Task::perform(
+                    async move {
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                let updated_slide = db
+                                    .update_bible_verse(verse_id, &new_text)
+                                    .await
+                                    .map_err(|e| format!("Failed to update verse: {e}"))?;
+                                Ok((format!("Updated {label}"), source_key, vec![updated_slide]))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::ContentUpdated(res)),
+                );
+            }
+
+            Message::CancelBibleVerseEdit => {
+                self.editing_verse = None;
+                self.creator_verse_content = cosmic::widget::text_editor::Content::new();
+            }
+
+            Message::ContentUpdated(Ok((banner, source_key, replacement_slides))) => {
+                self.status_banner = Some(banner);
+
+                // Sync matching slides inside the active Service Order
+                sync_service_order_slides(
+                    &mut self.slides,
+                    &mut self.current_index,
+                    &source_key,
+                    &replacement_slides,
+                );
+                self.sync_remote_state();
+
+                if !self.search_query.is_empty() {
+                    let q = self.search_query.clone();
+                    return self.handle_message(Message::SearchQueryChanged(q));
+                }
+            }
+
+            Message::ContentUpdated(Err(err)) => {
+                self.status_banner = Some(err);
+            }
         }
+
         Task::none()
     }
 }
@@ -1014,4 +1210,31 @@ fn parse_sermon_blocks(default_title: &str, raw: &str) -> Vec<(String, String)> 
         }
     }
     slides
+}
+
+fn sync_service_order_slides(
+    slides: &mut Vec<SlideContent>,
+    current_index: &mut usize,
+    source_key: &str,
+    replacement: &[SlideContent],
+) {
+    let mut i = 0;
+    while i < slides.len() {
+        if slides[i].source_key.as_deref() == Some(source_key) {
+            let mut end = i + 1;
+            while end < slides.len() && slides[end].source_key.as_deref() == Some(source_key) {
+                end += 1;
+            }
+            slides.splice(i..end, replacement.iter().cloned());
+            i += replacement.len();
+        } else {
+            i += 1;
+        }
+    }
+
+    if slides.is_empty() {
+        *current_index = 0;
+    } else if *current_index >= slides.len() {
+        *current_index = slides.len() - 1;
+    }
 }

@@ -32,19 +32,28 @@ impl LuminaApp {
             button::standard("Background").on_press(Message::SetCreatorTab(CreatorTab::Background))
         };
 
-        let tab_bar = row::with_capacity(6)
+        let verse_tab = if self.creator_tab == CreatorTab::BibleVerse {
+            button::suggested("Bible Verse")
+                .on_press(Message::SetCreatorTab(CreatorTab::BibleVerse))
+        } else {
+            button::standard("Bible Verse").on_press(Message::SetCreatorTab(CreatorTab::BibleVerse))
+        };
+
+        let tab_bar = row::with_capacity(7)
             .spacing(8)
             .align_y(Alignment::Center)
             .push(text::title4("Create Presentation Content"))
             .push(Space::new().width(Length::Fill))
             .push(song_tab)
             .push(preaching_tab)
+            .push(verse_tab)
             .push(timer_tab)
             .push(bg_tab);
 
         let content: Element<'_, Message> = match self.creator_tab {
             CreatorTab::Song => self.view_creator_song(),
             CreatorTab::Preaching => self.view_creator_preaching(),
+            CreatorTab::BibleVerse => self.view_creator_bible_verse(),
             CreatorTab::Timer => self.view_creator_timer(),
             CreatorTab::Background => self.view_creator_background(),
         };
@@ -701,5 +710,56 @@ impl LuminaApp {
             .push(widget::scrollable(left_controls).width(Length::FillPortion(3)))
             .push(right_controls)
             .into()
+    }
+
+    fn view_creator_bible_verse(&self) -> Element<'_, Message> {
+        if let Some(ref verse) = self.editing_verse {
+            let header = row::with_capacity(3)
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .push(text::heading(format!(
+                    "Editing {} {}:{} ({})",
+                    verse.book, verse.chapter, verse.verse, verse.translation
+                )))
+                .push(Space::new().width(Length::Fill))
+                .push(button::standard("Cancel").on_press(Message::CancelBibleVerseEdit))
+                .push(
+                    button::suggested("Save Verse & Sync Service")
+                        .on_press(Message::SaveUpdatedBibleVerse),
+                );
+
+            container(
+                column::with_capacity(3)
+                    .spacing(12)
+                    .push(header)
+                    .push(text::caption(
+                        "Correct any typos in the imported scripture text:",
+                    ))
+                    .push(
+                        text_editor(&self.creator_verse_content)
+                            .height(Length::Fill)
+                            .on_action(Message::CreatorVerseEditorAction),
+                    ),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(16)
+            .class(cosmic::theme::Container::Card)
+            .into()
+        } else {
+            container(
+                column::with_capacity(2)
+                    .spacing(8)
+                    .push(text::heading("Bible Verse Editor"))
+                    .push(text::caption(
+                        "Search for any scripture verse in the bottom drawer and click 'Edit' to fix typos.",
+                    )),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(16)
+            .class(cosmic::theme::Container::Card)
+            .into()
+        }
     }
 }
