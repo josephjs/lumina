@@ -274,7 +274,7 @@ impl cosmic::Application for LuminaApp {
         let media_tick = if self.media_active && !self.is_video_paused {
             Subscription::run_with("lumina-media-playback", |_| {
                 cosmic::iced::stream::channel(
-                    1,
+                    32,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
@@ -299,7 +299,7 @@ impl cosmic::Application for LuminaApp {
         let timer_tick = if self.timer_remaining_secs.is_some() {
             Subscription::run_with("lumina-countdown-timer", |_| {
                 cosmic::iced::stream::channel(
-                    8,
+                    16,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
@@ -329,7 +329,7 @@ impl cosmic::Application for LuminaApp {
         let bg_anim_tick = if is_bg_animating {
             Subscription::run_with("lumina-bg-animation", |_| {
                 cosmic::iced::stream::channel(
-                    1,
+                    32,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {

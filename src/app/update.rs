@@ -218,23 +218,38 @@ impl LuminaApp {
                 let author = self.creator_song_author.trim().to_string();
                 let ccli = self.creator_song_ccli.trim().to_string();
 
-                let sections: Vec<(String, String)> = self
-                    .creator_song_slides
-                    .iter()
-                    .filter_map(|s| {
-                        let body = s.content.text().trim().to_string();
-                        if body.is_empty() {
-                            None
-                        } else {
-                            let label = if s.label.trim().is_empty() {
-                                "Slide".to_string()
-                            } else {
-                                s.label.trim().to_string()
-                            };
-                            Some((label, body))
+                // Collect slides and auto-split multi-stanza blocks (separated by blank lines)
+                let mut sections: Vec<(String, String)> = Vec::new();
+                for s in &self.creator_song_slides {
+                    let raw = s.content.text();
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let base_label = if s.label.trim().is_empty() {
+                        "Slide".to_string()
+                    } else {
+                        s.label.trim().to_string()
+                    };
+
+                    let stanzas: Vec<&str> = trimmed
+                        .split("\n\n")
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .collect();
+
+                    if stanzas.len() > 1 {
+                        let total = stanzas.len();
+                        for (idx, stanza) in stanzas.into_iter().enumerate() {
+                            sections.push((
+                                format!("{base_label} ({}/{})", idx + 1, total),
+                                stanza.to_string(),
+                            ));
                         }
-                    })
-                    .collect();
+                    } else {
+                        sections.push((base_label, trimmed.to_string()));
+                    }
+                }
 
                 if title.is_empty() || sections.is_empty() {
                     self.status_banner =
@@ -242,29 +257,63 @@ impl LuminaApp {
                     return Task::none();
                 }
 
+                let editing_id = self.editing_song_id.take();
+
                 self.creator_song_title.clear();
                 self.creator_song_author.clear();
                 self.creator_song_ccli.clear();
                 self.creator_song_slides = vec![super::SongDraftSlide::new("Verse 1", "")];
                 self.creator_song_active_idx = 0;
 
-                return Task::perform(
-                    async move {
-                        crate::TOKIO_HANDLE
-                            .get()
-                            .expect("Tokio runtime not initialized")
-                            .spawn(async move {
-                                let slides = db
-                                    .create_song(&title, &author, &ccli, &sections)
-                                    .await
-                                    .map_err(|e| format!("Failed to save song: {e}"))?;
-                                Ok((format!("Created song '{title}'"), slides))
-                            })
-                            .await
-                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
-                    },
-                    |res| cosmic::Action::App(Message::ContentCreated(res)),
-                );
+                if let Some(song_id) = editing_id {
+                    let source_key = format!("song:{song_id}");
+                    return Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    let slides = db
+                                        .update_song(song_id, &title, &author, &ccli, &sections)
+                                        .await
+                                        .map_err(|e| {
+                                            tracing::error!("Failed to update song: {e}");
+                                            format!("Failed to update song: {e}")
+                                        })?;
+                                    tracing::info!("Updated song '{title}' (id={song_id})");
+                                    Ok((format!("Updated song '{title}'"), source_key, slides))
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                        },
+                        |res| cosmic::Action::App(Message::ContentUpdated(res)),
+                    );
+                } else {
+                    return Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    let slides = db
+                                        .create_song(&title, &author, &ccli, &sections)
+                                        .await
+                                        .map_err(|e| {
+                                            tracing::error!("Failed to save song: {e}");
+                                            format!("Failed to save song: {e}")
+                                        })?;
+                                    tracing::info!(
+                                        "Created song '{title}' ({} slides)",
+                                        slides.len()
+                                    );
+                                    Ok((format!("Created song '{title}'"), slides))
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                        },
+                        |res| cosmic::Action::App(Message::ContentCreated(res)),
+                    );
+                }
             }
 
             // ================================================================
@@ -504,9 +553,12 @@ impl LuminaApp {
             // Database, Search & File Import
             // ================================================================
             Message::DatabaseReady(Ok(db)) => {
-                self.db = Some(db);
                 tracing::info!("SQLite database connected");
+                self.db = Some(db);
+                let q = self.search_query.clone();
+                return self.handle_message(Message::SearchQueryChanged(q));
             }
+
             Message::DatabaseReady(Err(err)) => {
                 tracing::error!("Database connection failed: {err}");
                 self.status_banner = Some(err);
