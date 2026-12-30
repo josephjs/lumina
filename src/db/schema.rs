@@ -1,10 +1,5 @@
 use crate::app::SlideContent;
-use sqlx::{
-    FromRow, SqlitePool,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
-};
-use std::path::Path;
-use std::str::FromStr;
+use sqlx::{FromRow, SqlitePool};
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct SongSlide {
@@ -212,6 +207,12 @@ impl LuminaDb {
                 UPDATE song_slides_fts SET lyrics = new.lyrics WHERE rowid = new.id;
             END;
 
+            DELETE FROM songs WHERE id NOT IN (
+                SELECT MAX(id) FROM songs GROUP BY LOWER(TRIM(title))
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_songs_title_unique ON songs(title COLLATE NOCASE);
+
             -- ==========================================================
             -- 2. PREACHINGS / SERMON OUTLINES
             -- ==========================================================
@@ -360,7 +361,7 @@ impl LuminaDb {
             return Ok(results);
         };
 
-        // 2. Search Songs via FTS5 BM25 ranking
+        // 2. Search Songs via FTS5 BM25 ranking (grouped once per unique song)
         let song_hits = sqlx::query_as::<_, SongSlide>(
             r#"
             SELECT
@@ -370,7 +371,8 @@ impl LuminaDb {
             JOIN song_slides ss ON ss.id = fts.rowid
             JOIN songs s ON s.id = ss.song_id
             WHERE song_slides_fts MATCH ?1
-            ORDER BY bm25(song_slides_fts, 2.0, 1.0)
+            GROUP BY s.id
+            ORDER BY MIN(bm25(song_slides_fts, 2.0, 1.0))
             LIMIT ?2
             "#,
         )
@@ -420,6 +422,29 @@ impl LuminaDb {
         results.extend(bible_hits.into_iter().map(SearchHit::Scripture));
 
         Ok(results)
+    }
+
+    /// Loads every slide of a song in order for adding to the active Service Order.
+    pub async fn load_song_slides(&self, song_id: i64) -> Result<Vec<SlideContent>, sqlx::Error> {
+        let (title, _author, ccli, sections) = self.load_song_for_edit(song_id).await?;
+        let source_key = Some(format!("song:{song_id}"));
+
+        Ok(sections
+            .into_iter()
+            .map(|(label, lyrics)| {
+                let footer = if ccli.is_empty() {
+                    format!("{title} • {label}")
+                } else {
+                    format!("{title} ({label}) • CCLI #{ccli}")
+                };
+                SlideContent {
+                    title: format!("{title} - {label}"),
+                    body: lyrics,
+                    footer,
+                    source_key: source_key.clone(),
+                }
+            })
+            .collect())
     }
 
     async fn lookup_scripture_ref(
@@ -482,6 +507,21 @@ impl LuminaDb {
         sections: &[(String, String)],
     ) -> Result<Vec<SlideContent>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
+
+        let clean_title = title.trim();
+
+        // Enforce unique song name: update existing song if title already exists
+        if let Some(existing_id) = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM songs WHERE title = ?1 COLLATE NOCASE LIMIT 1",
+        )
+        .bind(clean_title)
+        .fetch_optional(&self.pool)
+        .await?
+        {
+            return self
+                .update_song(existing_id, clean_title, author, ccli, sections)
+                .await;
+        }
 
         let song_id: i64 = sqlx::query_scalar(
             "INSERT INTO songs (title, author, ccli) VALUES (?1, ?2, ?3) RETURNING id",
@@ -647,6 +687,30 @@ impl LuminaDb {
 
         tx.commit().await?;
         Ok(updated_slides)
+    }
+
+    /// Loads every slide of a sermon in order for adding to the active Service Order.
+    pub async fn load_sermon_slides(
+        &self,
+        sermon_id: i64,
+    ) -> Result<Vec<SlideContent>, sqlx::Error> {
+        let (title, speaker, slides) = self.load_sermon_for_edit(sermon_id).await?;
+        let source_key = Some(format!("sermon:{sermon_id}"));
+        let footer = if speaker.is_empty() {
+            title.clone()
+        } else {
+            format!("{title} • {speaker}")
+        };
+
+        Ok(slides
+            .into_iter()
+            .map(|(heading, body)| SlideContent {
+                title: heading,
+                body,
+                footer: footer.clone(),
+                source_key: source_key.clone(),
+            })
+            .collect())
     }
 
     /// Loads a full preaching outline (metadata + ordered slides) into the editor.

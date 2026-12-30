@@ -1,4 +1,5 @@
 use super::{LuminaApp, Message, SlideContent};
+use crate::db::SearchHit;
 use crate::media::ScreenCaptureEngine;
 use cosmic::app::Task;
 use cosmic::dialog::file_chooser::{self, FileFilter};
@@ -625,17 +626,6 @@ impl LuminaApp {
 
             Message::SearchResultsReady(hits) => {
                 self.search_results = hits;
-            }
-            Message::AddSearchHitToService(hit) => {
-                let new_slides = hit.into_slides();
-                if !new_slides.is_empty() {
-                    let first_new_idx = self.slides.len();
-                    self.slides.extend(new_slides);
-                    self.current_index = first_new_idx;
-                    self.is_blackout = false;
-                    self.is_text_cleared = false;
-                    self.sync_remote_state();
-                }
             }
 
             Message::ImportContentClicked => {
@@ -1268,6 +1258,82 @@ impl LuminaApp {
                 let joined = parts.join("\n---\n");
                 self.creator_verse_content =
                     cosmic::widget::text_editor::Content::with_text(&joined);
+            }
+
+            Message::AddSearchHitToService(hit) => match hit {
+                SearchHit::Song(s) => {
+                    let Some(db) = self.db.clone() else {
+                        self.status_banner = Some("Database not ready".into());
+                        return Task::none();
+                    };
+                    let song_id = s.song_id;
+                    return Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    db.load_song_slides(song_id)
+                                        .await
+                                        .map_err(|e| format!("Failed to load song slides: {e}"))
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                        },
+                        |res| cosmic::Action::App(Message::FullSongLoadedForService(res)),
+                    );
+                }
+
+                SearchHit::Preaching(p) => {
+                    let Some(db) = self.db.clone() else {
+                        return Task::none();
+                    };
+                    let sermon_id = p.sermon_id;
+                    return Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    db.load_sermon_slides(sermon_id)
+                                        .await
+                                        .map_err(|e| format!("Failed to load sermon slides: {e}"))
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                        },
+                        |res| cosmic::Action::App(Message::FullSongLoadedForService(res)),
+                    );
+                }
+
+                other => {
+                    let new_slides = other.into_slides();
+                    if !new_slides.is_empty() {
+                        let first_new_idx = self.slides.len();
+                        self.slides.extend(new_slides);
+                        self.current_index = first_new_idx;
+                        self.is_blackout = false;
+                        self.is_text_cleared = false;
+                        self.sync_remote_state();
+                    }
+                }
+            },
+
+            Message::FullSongLoadedForService(Ok(song_slides)) => {
+                if !song_slides.is_empty() {
+                    let count = song_slides.len();
+                    let first_new_idx = self.slides.len();
+                    self.slides.extend(song_slides);
+                    self.current_index = first_new_idx;
+                    self.is_blackout = false;
+                    self.is_text_cleared = false;
+                    self.status_banner = Some(format!("Added {count} song slides to Show"));
+                    self.sync_remote_state();
+                }
+            }
+
+            Message::FullSongLoadedForService(Err(err)) => {
+                self.status_banner = Some(err);
             }
         }
 

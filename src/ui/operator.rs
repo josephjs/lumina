@@ -570,12 +570,19 @@ impl LuminaApp {
                     continue;
                 }
                 let (badge, title, snippet, edit_msg) = match hit {
-                    SearchHit::Song(s) => (
-                        "[SONG]",
-                        format!("{} ({})", s.title, s.section_label),
-                        s.lyrics.replace('\n', " / "),
-                        Message::EditSongRequested(s.song_id),
-                    ),
+                    SearchHit::Song(s) => {
+                        let display_title = if s.author.trim().is_empty() {
+                            s.title.clone()
+                        } else {
+                            format!("{} — {}", s.title, s.author)
+                        };
+                        (
+                            "[SONG]",
+                            display_title,
+                            s.lyrics.replace('\n', " / "),
+                            Message::EditSongRequested(s.song_id),
+                        )
+                    }
                     SearchHit::Preaching(p) => (
                         "[SERMON]",
                         format!("{} — {}", p.sermon_title, p.heading),
@@ -589,6 +596,7 @@ impl LuminaApp {
                         Message::EditBibleVerseRequested(v.clone()),
                     ),
                 };
+
                 let hit_row = row::with_capacity(2)
                     .spacing(6)
                     .align_y(Alignment::Center)

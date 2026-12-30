@@ -211,4 +211,6 @@ pub enum Message {
     ContentUpdated(Result<(String, String, Vec<SlideContent>), String>),
 
     SplitBibleVerseIntoTwo,
+
+    FullSongLoadedForService(Result<Vec<SlideContent>, String>),
 }
