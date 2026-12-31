@@ -140,8 +140,10 @@ pub enum Message {
     StopCountdownTimer,
     TimerTick,
 
-    // Solid Background Creator Controls
-    SetSolidBackground(Option<Color>),
+    // Quick Access Shortcuts for Backgrounds & Timers
+    OpenCreatorOnTab(CreatorTab),
+    StartQuickTimer(u64), // duration in seconds (e.g., 300 = 5m, 600 = 10m)
+    ApplyQuickBgPreset(ProceduralBackground),
 
     // Database & Search
     DatabaseReady(Result<LuminaDb, String>),

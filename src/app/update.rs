@@ -570,18 +570,6 @@ impl LuminaApp {
                     }
                 }
             }
-            // ================================================================
-            // Solid Background Controls
-            // ================================================================
-            Message::SetSolidBackground(color) => {
-                self.capture_engine.stop();
-                if let Some(ref vp) = self.video_player {
-                    vp.stop();
-                }
-                self.media_active = false;
-                self.solid_background = color;
-                self.is_blackout = false;
-            }
 
             // ================================================================
             // Database, Search & File Import
@@ -1377,6 +1365,32 @@ impl LuminaApp {
 
             Message::FullSongLoadedForService(Err(err)) => {
                 self.status_banner = Some(err);
+            }
+
+            /*
+             * =======================================================================
+             * Added feature so that access to timer and background is easier
+             * =======================================================================
+             */
+            Message::OpenCreatorOnTab(tab) => {
+                self.creator_tab = tab;
+                if self.creator_window_id.is_none() {
+                    return self.handle_message(Message::ToggleCreatorWindow);
+                }
+            }
+
+            Message::StartQuickTimer(total_secs) => {
+                let mins = total_secs / 60;
+                let secs = total_secs % 60;
+                self.creator_timer_minutes = mins.to_string();
+                self.creator_timer_seconds = format!("{:02}", secs);
+                return self.handle_message(Message::StartCountdownTimer);
+            }
+
+            Message::ApplyQuickBgPreset(preset) => {
+                self.draft_bg = preset;
+                self.draft_bg_preview_frame = Some(self.draft_bg.render_frame(0.0));
+                return self.handle_message(Message::ApplyProceduralBackground);
             }
         }
 

@@ -7,8 +7,8 @@ use crate::ui::projector;
 use cosmic::iced::border::Radius;
 use cosmic::iced::{Alignment, Background, Border, Color, Length};
 use cosmic::widget::{
-    self, Space, button, column, container, mouse_area, qr_code, responsive, row, slider, text,
-    text_input, toggler,
+    self, Space, button, column, container, mouse_area, qr_code, row, slider, text, text_input,
+    toggler,
 };
 use cosmic::{Element, Theme};
 
@@ -73,12 +73,28 @@ impl LuminaApp {
             button::suggested("Output: OFF").on_press(Message::ToggleProjectorWindow)
         };
 
-        let mut bar = row::with_capacity(9)
+        let timer_btn = if let Some(secs) = self.timer_remaining_secs {
+            let mins = secs / 60;
+            let rem = secs % 60;
+            button::suggested(format!("⏱ {:02}:{:02}", mins, rem))
+                .on_press(Message::OpenCreatorOnTab(crate::app::CreatorTab::Timer))
+        } else {
+            button::standard("⏱ Timer")
+                .on_press(Message::OpenCreatorOnTab(crate::app::CreatorTab::Timer))
+        };
+
+        let bg_btn = button::standard("🎨 Backgrounds").on_press(Message::OpenCreatorOnTab(
+            crate::app::CreatorTab::Background,
+        ));
+
+        let mut bar = row::with_capacity(11)
             .spacing(8)
             .align_y(Alignment::Center)
             .push(show_tab)
             .push(settings_tab)
             .push(create_btn)
+            .push(timer_btn)
+            .push(bg_btn)
             .push(import_btn);
 
         if let Some(ref banner) = self.status_banner {
@@ -496,12 +512,75 @@ impl LuminaApp {
                 },
             )));
 
-        let lower_controls = column::with_capacity(3)
+        // Quick 1-Click Countdown Timers
+        let mut quick_timer_row = row::with_capacity(5)
+            .spacing(4)
+            .align_y(Alignment::Center)
+            .push(text::caption("Timer:"))
+            .push(
+                button::standard("5m")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::StartQuickTimer(5 * 60)),
+            )
+            .push(
+                button::standard("10m")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::StartQuickTimer(10 * 60)),
+            )
+            .push(
+                button::standard("15m")
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::StartQuickTimer(15 * 60)),
+            );
+
+        if self.timer_remaining_secs.is_some() {
+            quick_timer_row = quick_timer_row
+                .push(button::destructive("Stop").on_press(Message::StopCountdownTimer));
+        }
+
+        // Quick 1-Click Motion Backgrounds
+        let presets = crate::media::built_in_presets();
+        let mut quick_bg_row = row::with_capacity(4).spacing(4);
+        for preset in presets.into_iter().take(3) {
+            let short_label = preset.name.split_whitespace().next().unwrap_or(preset.name);
+            quick_bg_row = quick_bg_row.push(
+                button::standard(short_label)
+                    .width(Length::FillPortion(1))
+                    .on_press(Message::ApplyQuickBgPreset(preset.config)),
+            );
+        }
+        quick_bg_row = quick_bg_row.push(button::suggested("More…").on_press(
+            Message::OpenCreatorOnTab(crate::app::CreatorTab::Background),
+        ));
+
+        let quick_stage_card = container(
+            column::with_capacity(3)
+                .spacing(6)
+                .push(quick_timer_row)
+                .push(text::caption("Quick Motion Backgrounds"))
+                .push(quick_bg_row),
+        )
+        .width(Length::Fill)
+        .padding(8)
+        .class(cosmic::theme::Container::Custom(Box::new(
+            |_theme: &Theme| container::Style {
+                background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.04))),
+                border: Border {
+                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+                    width: 1.0,
+                    radius: Radius::from(6.0),
+                },
+                ..Default::default()
+            },
+        )));
+
+        let lower_controls = column::with_capacity(4)
             .spacing(6)
             .width(Length::Fill)
             .push(transport_row)
             .push(clear_strip)
-            .push(media_card);
+            .push(media_card)
+            .push(quick_stage_card);
 
         container(
             column::with_capacity(3)
