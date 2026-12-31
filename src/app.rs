@@ -114,6 +114,7 @@ impl cosmic::Application for LuminaApp {
     type Flags = ();
     type Message = Message;
 
+    // Lumina application ID
     const APP_ID: &'static str = "org.lumina.Presenter";
 
     fn core(&self) -> &Core {
@@ -278,7 +279,7 @@ impl cosmic::Application for LuminaApp {
         let media_tick = if self.media_active && !self.is_video_paused {
             Subscription::run_with("lumina-media-playback", |_| {
                 cosmic::iced::stream::channel(
-                    100,
+                    120,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
@@ -303,7 +304,7 @@ impl cosmic::Application for LuminaApp {
         let timer_tick = if self.timer_remaining_secs.is_some() {
             Subscription::run_with("lumina-countdown-timer", |_| {
                 cosmic::iced::stream::channel(
-                    32,
+                    50,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
@@ -334,7 +335,7 @@ impl cosmic::Application for LuminaApp {
         let bg_anim_tick = if is_bg_animating {
             Subscription::run_with("lumina-bg-animation", |_| {
                 cosmic::iced::stream::channel(
-                    100,
+                    120,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {
@@ -367,7 +368,7 @@ impl cosmic::Application for LuminaApp {
         let remote_sub = Subscription::run_with(rx_holder, |handle| {
             let rx_holder = Arc::clone(&handle.0);
             cosmic::iced::stream::channel(
-                48,
+                80,
                 move |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                     let maybe_rx = rx_holder.lock().ok().and_then(|mut g| g.take());
                     if let Some(mut rx) = maybe_rx {

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.lumina.Presenter</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>Lumina Presenter</name>
+  <summary>Modern church and stage presentation software built for COSMIC</summary>
+
+  <url type="homepage">https://github.com/josephjs/lumina</url>
+
+  <developer id="org.lumina">
+    <name>Joseph Sardeng</name>
+  </developer>
+
+  <description>
+    <p>
+      Lumina Presenter is a high-performance worship and stage presentation application
+      designed natively for the COSMIC desktop environment on Pop!_OS.
+    </p>
+    <ul>
+      <li>Multi-window operator console and fullscreen audience projector output</li>
+      <li>SQLite FTS5 instant search across songs, preaching outlines, and Bible translations</li>
+      <li>Built-in presentation editor for multi-slide songs, sermons, and scripture splitting</li>
+      <li>Animated gradient and bokeh stage backgrounds, video playback, and screen capture</li>
+      <li>Live stage countdown timer and mobile web remote control via QR code</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">org.lumina.Presenter.desktop</launchable>
+  <icon type="stock">org.lumina.Presenter</icon>
+
+  <categories>
+    <category>Utility</category>
+    <category>AudioVideo</category>
+    <category>Presentation</category>
+  </categories>
+
+  <keywords>
+    <keyword>worship</keyword>
+    <keyword>lyrics</keyword>
+    <keyword>bible</keyword>
+    <keyword>sermon</keyword>
+    <keyword>projector</keyword>
+    <keyword>presentation</keyword>
+  </keywords>
+
+  <provides>
+    <binary>lumina</binary>
+  </provides>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.0" date="2026-12-31">
+      <description>
+        <p>Initial release with multi-window projector output, FTS5 library search, animated backgrounds, and mobile remote.</p>
+      </description>
+    </release>
+  </releases>
+</component>

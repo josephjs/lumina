@@ -53,3 +53,23 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 trim-paths = "object"
+
+[package.metadata.deb]
+name = "Lumina"
+maintainer = "Lumina Presenter Contributors <joseph.sardeng@gmail.com>"
+copyright = "2026, Lumina Presenter Contributors"
+license-file = ["LICENSE", "MIT"]
+extended-description = """\
+Lumina Presenter is a modern church and stage presentation application \
+designed natively for the COSMIC desktop environment on Pop!_OS. \
+Features multi-window projector output, SQLite FTS5 search across songs, \
+sermons, and Bible translations, animated stage backgrounds, and mobile remote control."""
+section = "utils"
+priority = "optional"
+depends = "$auto, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav"
+assets = [
+    ["target/release/lumina", "usr/bin/", "755"],
+    ["resources/org.lumina.Presenter.desktop", "usr/share/applications/", "644"],
+    ["resources/org.lumina.Presenter.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["resources/org.lumina.Presenter.metainfo.xml", "usr/share/metainfo/", "644"],
+]

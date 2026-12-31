@@ -47,6 +47,16 @@ fn init_logging() -> tracing_appender::non_blocking::WorkerGuard {
 }
 
 fn main() -> cosmic::iced::Result {
+    // Prefer native Wayland/EGL for GStreamer so it skips legacy X11 DRI2 probing on XWayland
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        if std::env::var_os("GST_GL_WINDOW").is_none() {
+            unsafe { std::env::set_var("GST_GL_WINDOW", "wayland") };
+        }
+        if std::env::var_os("GST_GL_PLATFORM").is_none() {
+            unsafe { std::env::set_var("GST_GL_PLATFORM", "egl") };
+        }
+    }
+    // initialize logging
     let _log_guard = init_logging();
 
     let rt = tokio::runtime::Builder::new_multi_thread()

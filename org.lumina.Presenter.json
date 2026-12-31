@@ -1,0 +1,45 @@
+{
+  "id": "org.lumina.Presenter",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "24.08",
+  "sdk": "org.freedesktop.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "lumina",
+  "finish-args": [
+    "--share=ipc",
+    "--share=network",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--filesystem=xdg-videos:ro",
+    "--filesystem=xdg-documents:ro",
+    "--talk-name=org.freedesktop.portal.Desktop"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/lumina/cargo"
+    }
+  },
+  "modules": [
+    {
+      "name": "lumina",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release --offline",
+        "install -Dm755 target/release/lumina /app/bin/lumina",
+        "install -Dm644 resources/org.lumina.Presenter.desktop /app/share/applications/org.lumina.Presenter.desktop",
+        "install -Dm644 resources/org.lumina.Presenter.svg /app/share/icons/hicolor/scalable/apps/org.lumina.Presenter.svg",
+        "install -Dm644 resources/org.lumina.Presenter.metainfo.xml /app/share/metainfo/org.lumina.Presenter.metainfo.xml"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "."
+        }
+      ]
+    }
+  ]
+}

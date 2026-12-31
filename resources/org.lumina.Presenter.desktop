@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Lumina Presenter
+GenericName=Church & Stage Presentation Software
+Comment=Present lyrics, scripture, preaching outlines, countdown timers, and motion backgrounds
+Exec=lumina
+Icon=org.lumina.Presenter
+Terminal=false
+Type=Application
+Categories=AudioVideo;Presentation;Office;Utility;
+Keywords=church;worship;presentation;lyrics;bible;sermon;projector;freeshow;
+StartupNotify=true
+StartupWMClass=org.lumina.Presenter
+X-COSMIC-App-ID=org.lumina.Presenter
