@@ -490,10 +490,16 @@ impl LuminaApp {
                 CaptureSource::Window { .. } => format!("Share Window ({short_name})"),
             };
 
+            // media_section = media_section.push(
+            //     button::standard(label)
+            //         .width(Length::Fill)
+            //         .on_press(Message::StartScreenCapture(first_source.clone())),
+            // );
+
             media_section = media_section.push(
                 button::standard(label)
                     .width(Length::Fill)
-                    .on_press(Message::StartScreenCapture(first_source.clone())),
+                    .on_press(Message::RefreshCaptureSources),
             );
         }
 

@@ -58,9 +58,6 @@ pub struct LuminaApp {
 
     // Custom Solid Background State
     pub(crate) solid_background: Option<Color>,
-    pub(crate) creator_bg_r: u8,
-    pub(crate) creator_bg_g: u8,
-    pub(crate) creator_bg_b: u8,
 
     // Persistent Configuration
     pub(crate) config_handler: Option<Config>,
@@ -140,7 +137,7 @@ impl cosmic::Application for LuminaApp {
 
         let video_player = VideoPlayer::new().ok();
         let capture_engine = ScreenCaptureEngine::new();
-        let capture_sources = ScreenCaptureEngine::list_sources();
+        let capture_sources = Vec::new();
 
         let db_task = Task::perform(
             async move {
@@ -188,9 +185,6 @@ impl cosmic::Application for LuminaApp {
             timer_remaining_secs: None,
             timer_slide_index: None,
             solid_background: None,
-            creator_bg_r: 18,
-            creator_bg_g: 32,
-            creator_bg_b: 72,
             config_handler,
             config,
             db: None,
@@ -279,7 +273,7 @@ impl cosmic::Application for LuminaApp {
         let media_tick = if self.media_active && !self.is_video_paused {
             Subscription::run_with("lumina-media-playback", |_| {
                 cosmic::iced::stream::channel(
-                    120,
+                    150,
                     |mut output: cosmic::iced::futures::channel::mpsc::Sender<Message>| async move {
                         let handle = crate::TOKIO_HANDLE.get().unwrap().clone();
                         loop {

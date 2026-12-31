@@ -764,8 +764,28 @@ impl LuminaApp {
             }
 
             Message::RefreshCaptureSources => {
-                self.capture_sources = ScreenCaptureEngine::list_sources();
+                return Task::perform(
+                    async move {
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn_blocking(ScreenCaptureEngine::list_sources)
+                            .await
+                            .unwrap_or_default()
+                    },
+                    |sources| cosmic::Action::App(Message::CaptureSourcesReady(sources)),
+                );
             }
+
+            Message::CaptureSourcesReady(sources) => {
+                self.capture_sources = sources;
+                if let Some(first) = self.capture_sources.first().cloned() {
+                    return self.handle_message(Message::StartScreenCapture(first));
+                } else {
+                    self.status_banner = Some("Screen sharing cancelled or unavailable".into());
+                }
+            }
+
             Message::StartScreenCapture(source) => {
                 if let Some(ref vp) = self.video_player {
                     vp.stop();
@@ -1396,55 +1416,6 @@ impl LuminaApp {
 
         Task::none()
     }
-}
-/// Splits raw song text on --- dividers into (section_label, lyrics) pairs.
-fn parse_song_sections(raw: &str) -> Vec<(String, String)> {
-    let mut sections = Vec::new();
-    let mut verse_num = 1;
-    for block in raw.split("\n---") {
-        let trimmed = block.trim().trim_start_matches("---").trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut lines = trimmed.lines();
-        if let Some(first_line) = lines.next() {
-            let first = first_line.trim();
-            if first.starts_with('[') && first.ends_with(']') && first.len() > 2 {
-                let label = first[1..first.len() - 1].trim().to_string();
-                let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
-                if !body.is_empty() {
-                    sections.push((label, body));
-                }
-            } else {
-                sections.push((format!("Verse {verse_num}"), trimmed.to_string()));
-                verse_num += 1;
-            }
-        }
-    }
-    sections
-}
-/// Splits raw sermon outline text on --- dividers into (heading, body) pairs.
-fn parse_sermon_blocks(default_title: &str, raw: &str) -> Vec<(String, String)> {
-    let mut slides = Vec::new();
-    for block in raw.split("\n---") {
-        let trimmed = block.trim().trim_start_matches("---").trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut lines = trimmed.lines();
-        let heading = lines
-            .next()
-            .map(|l| l.trim().trim_start_matches('#').trim().to_string())
-            .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| default_title.to_string());
-        let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
-        if body.is_empty() {
-            slides.push((default_title.to_string(), heading));
-        } else {
-            slides.push((heading, body));
-        }
-    }
-    slides
 }
 
 fn sync_service_order_slides(

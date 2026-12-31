@@ -1,9 +1,9 @@
 use crate::config::LuminaConfig;
 use crate::db::{LuminaDb, SearchHit};
 use crate::media::{BackgroundAnimation, BackgroundStyle, CaptureSource, ProceduralBackground};
+use cosmic::iced::Size;
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::window::Id as WindowId;
-use cosmic::iced::{Color, Size};
 use cosmic::widget::text_editor;
 use std::path::PathBuf;
 
@@ -129,6 +129,7 @@ pub enum Message {
     SermonDraftHeadingChanged(String),
     SermonDraftEditorAction(text_editor::Action),
     SaveCreatedSermon,
+    CaptureSourcesReady(Vec<CaptureSource>),
 
     ContentCreated(Result<(String, Vec<SlideContent>), String>),
 
