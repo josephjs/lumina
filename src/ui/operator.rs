@@ -116,7 +116,7 @@ impl LuminaApp {
     fn view_show_workspace(&self) -> Element<'_, Message> {
         let upper_stage = row::with_capacity(3)
             .spacing(8)
-            .height(Length::FillPortion(8))
+            .height(Length::FillPortion(6))
             .push(self.view_project_sidebar())
             .push(self.view_slide_grid())
             .push(self.view_output_sidebar());
@@ -599,7 +599,7 @@ impl LuminaApp {
     }
 
     // ------------------------------------------------------------------------
-    // Bottom Resource Drawer: Songs & Sermons Library Browser
+    // Bottom Resource Drawer: Songs, Sermons & Bible Library Browser
     // ------------------------------------------------------------------------
     fn view_bottom_drawer(&self) -> Element<'_, Message> {
         let all_tab = if self.library_filter == LibraryFilter::All {
@@ -620,41 +620,215 @@ impl LuminaApp {
             button::standard("Sermons").on_press(Message::SetLibraryFilter(LibraryFilter::Sermons))
         };
 
+        let bible_tab = if self.library_filter == LibraryFilter::Bible {
+            button::suggested("Bible").on_press(Message::SetLibraryFilter(LibraryFilter::Bible))
+        } else {
+            button::standard("Bible").on_press(Message::SetLibraryFilter(LibraryFilter::Bible))
+        };
+
         let search_input = text_input(
-            "Filter Songs & Sermons (or type Scripture ref like John 3:16)...",
+            "Search Songs, Sermons, or Scripture (e.g. John 3:16 or 'grace')...",
             &self.search_query,
         )
         .width(Length::Fixed(420.0))
         .on_input(Message::SearchQueryChanged);
 
-        let drawer_header = row::with_capacity(6)
+        let drawer_header = row::with_capacity(7)
             .spacing(8)
             .align_y(Alignment::Center)
-            .push(text::heading("Songs & Sermons"))
+            .push(text::heading("Library"))
             .push(all_tab)
             .push(songs_tab)
             .push(sermons_tab)
+            .push(bible_tab)
             .push(Space::new().width(Length::Fill))
             .push(search_input);
 
+        // ====================================================================
+        // Dedicated Interactive Bible Browser (Books -> Chapters -> Verses)
+        // ====================================================================
+        if self.library_filter == LibraryFilter::Bible && self.search_query.trim().is_empty() {
+            // BibleTime SWORD & Imported Translations Switcher Strip
+            let mut trans_row = row::with_capacity(self.sword_modules.len() + 2)
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .push(text::caption("BibleTime Translations:"));
+
+            for module in &self.sword_modules {
+                let is_active = self
+                    .config
+                    .default_bible_translation
+                    .eq_ignore_ascii_case(&module.code);
+                let btn = if is_active {
+                    button::suggested(&module.code)
+                        .on_press(Message::SelectSwordTranslation(module.clone()))
+                } else {
+                    button::standard(&module.code)
+                        .on_press(Message::SelectSwordTranslation(module.clone()))
+                };
+                trans_row = trans_row.push(btn);
+            }
+
+            if self.bible_books.is_empty() {
+                let empty_msg = if self.sword_modules.is_empty() {
+                    "No BibleTime modules found in ~/.sword or /usr/share/sword. Install a Bible in BibleTime or import an XML file in Settings."
+                } else {
+                    "Click a BibleTime translation above to load its books and chapters."
+                };
+
+                return container(
+                    column::with_capacity(3)
+                        .spacing(8)
+                        .push(drawer_header)
+                        .push(widget::scrollable(trans_row))
+                        .push(text::caption(empty_msg)),
+                )
+                .width(Length::Fill)
+                .height(Length::FillPortion(4))
+                .padding(10)
+                .class(cosmic::theme::Container::Card)
+                .into();
+            }
+
+            // Column 1: Compact Books List (160px fixed)
+            let mut books_col = column::with_capacity(self.bible_books.len())
+                .spacing(4)
+                .padding([0, 4, 0, 0]);
+            for book in &self.bible_books {
+                let btn = if *book == self.selected_bible_book {
+                    button::suggested(book)
+                        .width(Length::Fill)
+                        .on_press(Message::SelectBibleBook(book.clone()))
+                } else {
+                    button::standard(book)
+                        .width(Length::Fill)
+                        .on_press(Message::SelectBibleBook(book.clone()))
+                };
+                books_col = books_col.push(btn);
+            }
+
+            // Column 2: Compact Chapter Numbers (68px fixed)
+            let mut chapters_col = column::with_capacity(self.bible_chapters.len())
+                .spacing(4)
+                .padding([0, 4, 0, 0]);
+            for &ch in &self.bible_chapters {
+                let label = format!("{ch}");
+                let btn = if ch == self.selected_bible_chapter {
+                    button::suggested(label)
+                        .width(Length::Fill)
+                        .on_press(Message::SelectBibleChapter(ch))
+                } else {
+                    button::standard(label)
+                        .width(Length::Fill)
+                        .on_press(Message::SelectBibleChapter(ch))
+                };
+                chapters_col = chapters_col.push(btn);
+            }
+
+            // Column 3: Full-Width Wrapping Verse Cards (Zero Horizontal Clipping)
+            let mut verses_col = column::with_capacity(self.bible_chapter_verses.len())
+                .spacing(6)
+                .width(Length::Fill)
+                .padding([0, 8, 0, 0]);
+
+            for v in &self.bible_chapter_verses {
+                let verse_card = container(
+                    row::with_capacity(3)
+                        .spacing(10)
+                        .align_y(Alignment::Center)
+                        .push(
+                            text::heading(format!("{}:{}", v.chapter, v.verse))
+                                .width(Length::Fixed(54.0)),
+                        )
+                        .push(text::body(&v.text).width(Length::Fill))
+                        .push(
+                            button::suggested("Present")
+                                .on_press(Message::PresentVerseImmediately(v.clone())),
+                        ),
+                )
+                .width(Length::Fill)
+                .padding([8, 12])
+                .class(cosmic::theme::Container::Custom(Box::new(
+                    |_theme: &Theme| container::Style {
+                        background: Some(Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.04))),
+                        border: Border {
+                            color: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+                            width: 1.0,
+                            radius: Radius::from(6.0),
+                        },
+                        ..Default::default()
+                    },
+                )));
+
+                verses_col = verses_col.push(
+                    mouse_area(verse_card).on_press(Message::PresentVerseImmediately(v.clone())),
+                );
+            }
+
+            let chapter_and_verses = row::with_capacity(2)
+                .spacing(6)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .push(
+                    widget::scrollable(chapters_col)
+                        .width(Length::Fixed(68.0))
+                        .height(Length::Fill),
+                )
+                .push(
+                    widget::scrollable(verses_col)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                );
+
+            let bible_browser = row::with_capacity(2)
+                .spacing(12)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .push(
+                    widget::scrollable(books_col)
+                        .width(Length::Fixed(160.0))
+                        .height(Length::Fill),
+                )
+                .push(chapter_and_verses);
+
+            let mut bible_container = column::with_capacity(3).spacing(8).push(drawer_header);
+
+            if !self.sword_modules.is_empty() {
+                bible_container = bible_container.push(widget::scrollable(trans_row));
+            }
+
+            bible_container = bible_container.push(bible_browser);
+
+            return container(bible_container)
+                .width(Length::Fill)
+                .height(Length::FillPortion(4))
+                .padding(10)
+                .class(cosmic::theme::Container::Card)
+                .into();
+        }
+
+        // ====================================================================
+        // Unified Search & Songs / Sermons Browser
+        // ====================================================================
         let mut results_list = column::with_capacity(self.search_results.len()).spacing(6);
 
         if self.search_results.is_empty() {
             results_list = results_list.push(text::caption(
-                    "No saved Songs or Sermons yet. Click '+ Create Content' or 'Import XML / MD' in the top bar.",
-                ));
+                "No matching Songs, Sermons, or Verses found. Try another search or click 'Bible' to browse chapters.",
+            ));
         } else {
             for hit in &self.search_results {
                 let matches_filter = match (self.library_filter, hit) {
                     (LibraryFilter::All, _) => true,
                     (LibraryFilter::Songs, SearchHit::Song(_)) => true,
                     (LibraryFilter::Sermons, SearchHit::Preaching(_)) => true,
+                    (LibraryFilter::Bible, SearchHit::Scripture(_)) => true,
                     _ => false,
                 };
-
                 if !matches_filter {
                     continue;
                 }
+
                 let (badge, title, snippet, edit_msg) = match hit {
                     SearchHit::Song(s) => {
                         let display_title = if s.author.trim().is_empty() {
@@ -666,24 +840,24 @@ impl LuminaApp {
                             "[SONG]",
                             display_title,
                             s.lyrics.replace('\n', " / "),
-                            Message::EditSongRequested(s.song_id),
+                            Some(Message::EditSongRequested(s.song_id)),
                         )
                     }
                     SearchHit::Preaching(p) => (
                         "[SERMON]",
                         format!("{} — {}", p.sermon_title, p.heading),
                         p.body.replace('\n', " "),
-                        Message::EditSermonRequested(p.sermon_id),
+                        Some(Message::EditSermonRequested(p.sermon_id)),
                     ),
                     SearchHit::Scripture(v) => (
                         "[BIBLE]",
                         format!("{} {}:{} ({})", v.book, v.chapter, v.verse, v.translation),
                         v.text.clone(),
-                        Message::EditBibleVerseRequested(v.clone()),
+                        None,
                     ),
                 };
 
-                let hit_row = row::with_capacity(2)
+                let mut hit_row = row::with_capacity(3)
                     .spacing(6)
                     .align_y(Alignment::Center)
                     .push(
@@ -691,7 +865,15 @@ impl LuminaApp {
                             .width(Length::Fill)
                             .on_press(Message::AddSearchHitToService(hit.clone())),
                     )
-                    .push(button::suggested("Edit").on_press(edit_msg));
+                    .push(
+                        button::suggested("+ Add to Show")
+                            .on_press(Message::AddSearchHitToService(hit.clone())),
+                    );
+
+                if let Some(msg) = edit_msg {
+                    hit_row = hit_row.push(button::standard("Edit").on_press(msg));
+                }
+
                 results_list = results_list.push(hit_row);
             }
         }

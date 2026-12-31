@@ -810,6 +810,72 @@ impl LuminaDb {
 
         Ok(SearchHit::Scripture(verse).into_slides())
     }
+
+    /// Lists all distinct Bible translations and ordered books currently in SQLite.
+    pub async fn list_bible_translations_and_books(
+        &self,
+        preferred_translation: &str,
+    ) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
+        let translations: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT translation FROM bible_verses ORDER BY translation ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let active_trans = if translations.iter().any(|t| t == preferred_translation) {
+            preferred_translation.to_string()
+        } else {
+            translations
+                .first()
+                .cloned()
+                .unwrap_or_else(|| preferred_translation.to_string())
+        };
+
+        let books: Vec<String> = sqlx::query_scalar(
+            "SELECT book FROM bible_verses WHERE translation = ?1 GROUP BY book ORDER BY MIN(id) ASC",
+        )
+        .bind(&active_trans)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok((translations, books))
+    }
+
+    /// Lists all available chapter numbers and verses for a given book & chapter.
+    pub async fn load_bible_chapter(
+        &self,
+        translation: &str,
+        book: &str,
+        chapter: i64,
+    ) -> Result<(Vec<i64>, Vec<BibleVerse>), sqlx::Error> {
+        let chapters: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT chapter FROM bible_verses WHERE translation = ?1 AND book = ?2 ORDER BY chapter ASC",
+        )
+        .bind(translation)
+        .bind(book)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let target_chapter = if chapters.contains(&chapter) {
+            chapter
+        } else {
+            chapters.first().copied().unwrap_or(1)
+        };
+
+        let verses: Vec<BibleVerse> = sqlx::query_as(
+            "SELECT id, translation, book, chapter, verse, text
+             FROM bible_verses
+             WHERE translation = ?1 AND book = ?2 AND chapter = ?3
+             ORDER BY verse ASC",
+        )
+        .bind(translation)
+        .bind(book)
+        .bind(target_chapter)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok((chapters, verses))
+    }
 }
 
 /// Converts raw user text into a safe FTS5 prefix expression so special characters

@@ -579,8 +579,47 @@ impl LuminaApp {
             Message::DatabaseReady(Ok(db)) => {
                 tracing::info!("SQLite database connected");
                 self.db = Some(db);
+
+                // 1. Load initial songs & sermons using the current search query
                 let q = self.search_query.clone();
-                return self.handle_message(Message::SearchQueryChanged(q));
+                let search_task = self.handle_message(Message::SearchQueryChanged(q));
+
+                // 2. Auto-select the matching BibleTime SWORD module (or first installed one)
+                let target_sword = self
+                    .sword_modules
+                    .iter()
+                    .find(|m| {
+                        m.code
+                            .eq_ignore_ascii_case(&self.config.default_bible_translation)
+                    })
+                    .or_else(|| self.sword_modules.first())
+                    .cloned();
+
+                let bible_task = if let Some(module) = target_sword {
+                    self.handle_message(Message::SelectSwordTranslation(module))
+                } else if let Some(db_conn) = self.db.clone() {
+                    let translation = self.config.default_bible_translation.clone();
+                    Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    db_conn
+                                        .list_bible_translations_and_books(&translation)
+                                        .await
+                                        .map_err(|e| e.to_string())
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()))
+                        },
+                        |res| cosmic::Action::App(Message::BibleMetadataLoaded(res)),
+                    )
+                } else {
+                    Task::none()
+                };
+
+                return Task::batch([search_task, bible_task]);
             }
 
             Message::DatabaseReady(Err(err)) => {
@@ -1134,17 +1173,6 @@ impl LuminaApp {
                 self.creator_sermon_active_idx = 0;
             }
 
-            Message::EditBibleVerseRequested(verse) => {
-                self.creator_verse_content =
-                    cosmic::widget::text_editor::Content::with_text(&verse.text);
-                self.editing_verse = Some(verse);
-                self.creator_tab = super::CreatorTab::BibleVerse;
-
-                if self.creator_window_id.is_none() {
-                    return self.handle_message(Message::ToggleCreatorWindow);
-                }
-            }
-
             Message::CreatorVerseEditorAction(action) => {
                 self.creator_verse_content.perform(action);
             }
@@ -1461,6 +1489,159 @@ impl LuminaApp {
             }
             Message::ImportCompleted(Err(err)) => {
                 self.status_banner = Some(err);
+            }
+
+            // ============================================================================
+            // Link to Bible Time
+            // ===========================================================================
+            Message::SelectSwordTranslation(module) => {
+                self.config.default_bible_translation = module.code.clone();
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                self.status_banner = Some(format!("Loading BibleTime module {}…", module.code));
+
+                return Task::perform(
+                    async move {
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                db.ensure_sword_module_loaded(&module).await?;
+                                Ok(module.code)
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::SwordTranslationReady(res)),
+                );
+            }
+
+            Message::SwordTranslationReady(Ok(code)) => {
+                self.status_banner = Some(format!("BibleTime translation active: {code}"));
+                if let Some(db) = self.db.clone() {
+                    return Task::perform(
+                        async move {
+                            crate::TOKIO_HANDLE
+                                .get()
+                                .expect("Tokio runtime not initialized")
+                                .spawn(async move {
+                                    db.list_bible_translations_and_books(&code)
+                                        .await
+                                        .map_err(|e| e.to_string())
+                                })
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()))
+                        },
+                        |res| cosmic::Action::App(Message::BibleMetadataLoaded(res)),
+                    );
+                }
+            }
+
+            Message::SwordTranslationReady(Err(err)) => {
+                self.status_banner = Some(format!("BibleTime load failed: {err}"));
+            }
+
+            Message::BibleMetadataLoaded(Ok((translations, books))) => {
+                self.bible_translations = translations;
+                self.bible_books = books;
+                if self.selected_bible_book.is_empty()
+                    || !self.bible_books.contains(&self.selected_bible_book)
+                {
+                    if let Some(first_book) = self.bible_books.first().cloned() {
+                        return self.handle_message(Message::SelectBibleBook(first_book));
+                    }
+                }
+            }
+
+            Message::BibleMetadataLoaded(Err(err)) => {
+                tracing::warn!("Bible metadata load error: {err}");
+            }
+
+            Message::SelectBibleBook(book) => {
+                self.selected_bible_book = book.clone();
+                self.selected_bible_chapter = 1;
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                let translation = self.config.default_bible_translation.clone();
+                return Task::perform(
+                    async move {
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                db.load_bible_chapter(&translation, &book, 1)
+                                    .await
+                                    .map_err(|e| format!("Failed to load chapter: {e}"))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::BibleChapterLoaded(res)),
+                );
+            }
+
+            Message::SelectBibleChapter(chapter) => {
+                self.selected_bible_chapter = chapter;
+                let Some(db) = self.db.clone() else {
+                    return Task::none();
+                };
+                let translation = self.config.default_bible_translation.clone();
+                let book = self.selected_bible_book.clone();
+                return Task::perform(
+                    async move {
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                db.load_bible_chapter(&translation, &book, chapter)
+                                    .await
+                                    .map_err(|e| format!("Failed to load chapter: {e}"))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::BibleChapterLoaded(res)),
+                );
+            }
+
+            Message::BibleChapterLoaded(Ok((chapters, verses))) => {
+                self.bible_chapters = chapters;
+                if let Some(first_v) = verses.first() {
+                    self.selected_bible_chapter = first_v.chapter;
+                }
+                self.bible_chapter_verses = verses;
+            }
+
+            Message::BibleChapterLoaded(Err(err)) => {
+                self.status_banner = Some(err);
+            }
+
+            Message::PresentVerseImmediately(verse) => {
+                let slides = SearchHit::Scripture(verse).into_slides();
+                if let Some(first_slide) = slides.first() {
+                    if let Some(ref key) = first_slide.source_key {
+                        if let Some(existing_idx) = self
+                            .slides
+                            .iter()
+                            .position(|s| s.source_key.as_deref() == Some(key.as_str()))
+                        {
+                            self.current_index = existing_idx;
+                            self.is_blackout = false;
+                            self.is_text_cleared = false;
+                            self.sync_remote_state();
+                            return Task::none();
+                        }
+                    }
+
+                    let insert_idx = self.slides.len();
+                    self.slides.extend(slides);
+                    self.current_index = insert_idx;
+                    self.is_blackout = false;
+                    self.is_text_cleared = false;
+                    self.sync_remote_state();
+                }
             }
         }
 

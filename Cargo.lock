@@ -3350,6 +3350,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "dirs 6.0.0",
+ "flate2",
  "gstreamer",
  "gstreamer-app",
  "gstreamer-video",

@@ -7,7 +7,7 @@ pub use message::{
 };
 
 use crate::config::{CONFIG_VERSION, LuminaConfig};
-use crate::db::{LuminaDb, SearchHit};
+use crate::db::{BibleVerse, LuminaDb, SearchHit, SwordModuleInfo, discover_sword_modules};
 use crate::media::{CaptureSource, ProceduralBackground, ScreenCaptureEngine, VideoPlayer};
 use crate::remote::{RemoteCommand, RemoteServer, RemoteStateSnapshot};
 use crate::ui::projector;
@@ -104,6 +104,15 @@ pub struct LuminaApp {
     pub(crate) editing_sermon_id: Option<i64>,
     pub(crate) editing_verse: Option<crate::db::BibleVerse>,
     pub(crate) creator_verse_content: cosmic::widget::text_editor::Content,
+
+    // Bottom Drawer Bible Browser & BibleTime SWORD Modules
+    pub(crate) sword_modules: Vec<SwordModuleInfo>,
+    pub(crate) bible_translations: Vec<String>,
+    pub(crate) bible_books: Vec<String>,
+    pub(crate) selected_bible_book: String,
+    pub(crate) bible_chapters: Vec<i64>,
+    pub(crate) selected_bible_chapter: i64,
+    pub(crate) bible_chapter_verses: Vec<BibleVerse>,
 }
 
 impl cosmic::Application for LuminaApp {
@@ -215,6 +224,13 @@ impl cosmic::Application for LuminaApp {
             creator_verse_content: Content::new(),
             editing_verse: None,
             bg_render_in_flight: false,
+            sword_modules: discover_sword_modules(),
+            bible_translations: Vec::new(),
+            bible_books: Vec::new(),
+            selected_bible_book: String::new(),
+            bible_chapters: Vec::new(),
+            selected_bible_chapter: 1,
+            bible_chapter_verses: Vec::new(),
         };
 
         let maximize_task = if let Some(id) = operator_window_id {

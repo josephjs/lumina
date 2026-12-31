@@ -1,5 +1,6 @@
 use crate::config::LuminaConfig;
-use crate::db::{LuminaDb, SearchHit};
+use crate::db::sword::SwordModuleInfo;
+use crate::db::{BibleVerse, LuminaDb, SearchHit};
 use crate::media::{BackgroundAnimation, BackgroundStyle, CaptureSource, ProceduralBackground};
 use cosmic::iced::Size;
 use cosmic::iced::keyboard::Key;
@@ -22,6 +23,7 @@ pub enum LibraryFilter {
     All,
     Songs,
     Sermons,
+    Bible,
 }
 
 /// Tabs inside the dedicated Content Creator window.
@@ -206,7 +208,6 @@ pub enum Message {
     SermonLoadedForEdit(Result<(i64, String, String, Vec<(String, String)>), String>),
     CancelSermonEdit,
 
-    EditBibleVerseRequested(crate::db::BibleVerse),
     CreatorVerseEditorAction(text_editor::Action),
     SaveUpdatedBibleVerse,
     CancelBibleVerseEdit,
@@ -224,4 +225,13 @@ pub enum Message {
     // Settings Library Import & Export
     ExportLibraryClicked,
     ExportLibraryCompleted(Result<String, String>),
+
+    // Bottom Drawer Bible Browser & BibleTime SWORD Integration
+    BibleMetadataLoaded(Result<(Vec<String>, Vec<String>), String>),
+    SelectBibleBook(String),
+    SelectBibleChapter(i64),
+    BibleChapterLoaded(Result<(Vec<i64>, Vec<BibleVerse>), String>),
+    PresentVerseImmediately(BibleVerse),
+    SelectSwordTranslation(SwordModuleInfo),
+    SwordTranslationReady(Result<String, String>),
 }
