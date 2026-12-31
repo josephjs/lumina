@@ -53,3 +53,8 @@ lumina/
         ├── mod.rs
         └── server.rs           # Embedded axum WebSocket server + PIN auth
 ```
+## When using the Application
+```
+Please install * BibleTime *, whatever Bible is available for the BibleTime application will become available in Lumina Application.
+All required Bible for your congregation, addit via BibleTime
+```
