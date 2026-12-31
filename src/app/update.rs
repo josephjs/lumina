@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use super::{LuminaApp, Message, SlideContent};
 use crate::db::SearchHit;
 use crate::media::ScreenCaptureEngine;
@@ -611,73 +613,6 @@ impl LuminaApp {
                 self.search_results = hits;
             }
 
-            Message::ImportContentClicked => {
-                let Some(db) = self.db.clone() else {
-                    return Task::none();
-                };
-                let translation = self.config.default_bible_translation.clone();
-                return Task::perform(
-                    async move {
-                        let filter = FileFilter::new("Songs, Bibles & Sermons")
-                            .glob(".xml")
-                            .glob(".md")
-                            .glob("*.markdown");
-                        let response = file_chooser::open::Dialog::new()
-                            .title(
-                                "Import Song (OpenLyrics XML), Bible (OSIS/USFX), or Sermon (.md)",
-                            )
-                            .filter(filter)
-                            .open_file()
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        let path = response
-                            .url()
-                            .to_file_path()
-                            .map_err(|_| "Invalid file path".to_string())?;
-                        let ext = path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or("")
-                            .to_lowercase();
-                        if ext == "md" || ext == "markdown" {
-                            let summary = db
-                                .import_markdown_sermon(&path)
-                                .await
-                                .map_err(|e| e.to_string())?;
-                            Ok(format!("Imported {} sermon", summary.sermons_imported))
-                        } else if ext == "xml" {
-                            match db.import_openlyrics_file(&path).await {
-                                Ok(summary) => {
-                                    Ok(format!("Imported {} song", summary.songs_imported))
-                                }
-                                Err(_) => {
-                                    let summary = db
-                                        .import_bible_xml(&path, &translation)
-                                        .await
-                                        .map_err(|e| e.to_string())?;
-                                    Ok(format!(
-                                        "Imported {} Bible verses ({})",
-                                        summary.verses_imported, translation
-                                    ))
-                                }
-                            }
-                        } else {
-                            Err("Unsupported file type. Use .xml or .md".into())
-                        }
-                    },
-                    |res| cosmic::Action::App(Message::ImportCompleted(res)),
-                );
-            }
-            Message::ImportCompleted(Ok(msg)) => {
-                self.status_banner = Some(msg);
-                if !self.search_query.is_empty() {
-                    let q = self.search_query.clone();
-                    return self.handle_message(Message::SearchQueryChanged(q));
-                }
-            }
-            Message::ImportCompleted(Err(err)) => {
-                self.status_banner = Some(err);
-            }
             // ================================================================
             // Service Order Management & Live Slide Controls
             // ================================================================
@@ -1411,6 +1346,121 @@ impl LuminaApp {
                 self.draft_bg = preset;
                 self.draft_bg_preview_frame = Some(self.draft_bg.render_frame(0.0));
                 return self.handle_message(Message::ApplyProceduralBackground);
+            }
+
+            // ===============================================================
+            // Add feature to export and import data of luminaapp
+            // ===============================================================
+            Message::ImportContentClicked => {
+                let Some(db) = self.db.clone() else {
+                    self.status_banner = Some("Database not ready yet".into());
+                    return Task::none();
+                };
+                let translation = self.config.default_bible_translation.clone();
+
+                return Task::perform(
+                    async move {
+                        let filter = FileFilter::new("Songs, Sermons & Bibles (XML / MD)")
+                            .glob("*.xml")
+                            .glob("*.XML")
+                            .glob("*.md")
+                            .glob("*.MD")
+                            .glob("*.markdown");
+
+                        let response = file_chooser::open::Dialog::new()
+                            .title("Import Songs, Sermons, or Bible XML")
+                            .filter(filter)
+                            .open_files()
+                            .await
+                            .map_err(|e| format!("Import cancelled or failed: {e}"))?;
+
+                        let paths: Vec<PathBuf> = response
+                            .urls()
+                            .iter()
+                            .filter_map(|u| u.to_file_path().ok())
+                            .collect();
+
+                        if paths.is_empty() {
+                            return Err("No valid local files selected".into());
+                        }
+
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                let report = db.import_files(&paths, &translation).await?;
+                                Ok(format!(
+                                    "Imported {} songs, {} sermons, {} verses",
+                                    report.songs_processed,
+                                    report.sermons_processed,
+                                    report.verses_processed
+                                ))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::ImportCompleted(res)),
+                );
+            }
+
+            Message::ExportLibraryClicked => {
+                let Some(db) = self.db.clone() else {
+                    self.status_banner = Some("Database not ready yet".into());
+                    return Task::none();
+                };
+
+                return Task::perform(
+                    async move {
+                        let response = file_chooser::open::Dialog::new()
+                            .title("Select Folder to Export Songs & Sermons")
+                            .open_folder()
+                            .await
+                            .map_err(|e| format!("Export cancelled or failed: {e}"))?;
+
+                        let dir_path = response
+                            .url()
+                            .to_file_path()
+                            .map_err(|_| "Unsupported folder path".to_string())?;
+
+                        crate::TOKIO_HANDLE
+                            .get()
+                            .expect("Tokio runtime not initialized")
+                            .spawn(async move {
+                                let report = db.export_library_to_dir(&dir_path).await?;
+                                Ok(format!(
+                                    "Exported {} songs (.xml) & {} sermons (.md) to {}",
+                                    report.songs_processed,
+                                    report.sermons_processed,
+                                    dir_path.display()
+                                ))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Task join error: {e}")))
+                    },
+                    |res| cosmic::Action::App(Message::ExportLibraryCompleted(res)),
+                );
+            }
+
+            Message::ExportLibraryCompleted(Ok(summary)) => {
+                tracing::info!("{summary}");
+                self.status_banner = Some(summary);
+            }
+
+            Message::ExportLibraryCompleted(Err(err)) => {
+                if !err.to_lowercase().contains("cancel") {
+                    self.status_banner = Some(err);
+                }
+            }
+
+            Message::ImportCompleted(Ok(msg)) => {
+                self.status_banner = Some(msg);
+                if !self.search_query.is_empty() {
+                    let q = self.search_query.clone();
+                    return self.handle_message(Message::SearchQueryChanged(q));
+                }
+            }
+            Message::ImportCompleted(Err(err)) => {
+                self.status_banner = Some(err);
             }
         }
 

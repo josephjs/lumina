@@ -220,4 +220,8 @@ pub enum Message {
     // Service Playlist & Live Presentation Controls
     ClearServiceDeck,
     ProceduralFrameReady(Option<cosmic::widget::image::Handle>),
+
+    // Settings Library Import & Export
+    ExportLibraryClicked,
+    ExportLibraryCompleted(Result<String, String>),
 }

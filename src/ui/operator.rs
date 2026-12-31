@@ -52,9 +52,6 @@ impl LuminaApp {
             button::standard("Settings").on_press(Message::SetTopMode(TopMode::Settings))
         };
 
-        let import_btn =
-            button::standard("Import XML / MD").on_press(Message::ImportContentClicked);
-
         let clear_btn = if self.is_text_cleared {
             button::destructive("Clear Text [C]").on_press(Message::ToggleClearText)
         } else {
@@ -94,8 +91,7 @@ impl LuminaApp {
             .push(settings_tab)
             .push(create_btn)
             .push(timer_btn)
-            .push(bg_btn)
-            .push(import_btn);
+            .push(bg_btn);
 
         if let Some(ref banner) = self.status_banner {
             bar = bar.push(text::caption(banner));
@@ -766,10 +762,42 @@ impl LuminaApp {
         .height(Length::Fill)
         .padding(20)
         .class(cosmic::theme::Container::Card);
+
+        let transfer_card = container(
+            column::with_capacity(4)
+                .spacing(12)
+                .push(text::title4("Library Backup: Import & Export"))
+                .push(text::caption(
+                    "Export all Songs (.xml) and Sermons (.md) to a folder, or import exported files back into your database.",
+                ))
+                .push(
+                    row::with_capacity(2)
+                        .spacing(10)
+                        .push(
+                            button::suggested("Import XML / MD Files")
+                                .on_press(Message::ImportContentClicked),
+                        )
+                        .push(
+                            button::standard("Export All Songs & Sermons")
+                                .on_press(Message::ExportLibraryClicked),
+                        ),
+                ),
+        )
+        .width(Length::Fill)
+        .padding(20)
+        .class(cosmic::theme::Container::Card);
+
+        let left_settings = column::with_capacity(2)
+            .spacing(12)
+            .width(Length::FillPortion(1))
+            .height(Length::Fill)
+            .push(projector_card)
+            .push(transfer_card);
+
         row::with_capacity(2)
             .spacing(12)
             .height(Length::Fill)
-            .push(projector_card)
+            .push(left_settings)
             .push(remote_card)
             .into()
     }
